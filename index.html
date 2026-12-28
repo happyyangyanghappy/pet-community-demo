@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>汪汪小社区 · 3D 宠物养成</title>
+<link rel="stylesheet" href="./styles.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/controls/OrbitControls.js": "./vendor/OrbitControls.js",
+    "three/addons/geometries/RoundedBoxGeometry.js": "./vendor/RoundedBoxGeometry.js",
+    "three/addons/loaders/GLTFLoader.js": "./vendor/GLTFLoader.js"
+  }
+}
+</script>
+</head>
+<body>
+<div class="loading" id="loading">正在搭建小社区…</div>
+<canvas id="scene"></canvas>
+
+<div class="topbar">
+  <div class="brand">
+    <h1>汪汪小社区</h1>
+    <p>柴犬 / 猫猫 · 3D 养成与邻里社交</p>
+  </div>
+  <div class="scene-switch">
+    <button class="switch-btn active" id="btnHome">我的小屋</button>
+    <button class="switch-btn" id="btnPark">出门遛狗</button>
+  </div>
+</div>
+
+<div id="walkBanner" style="display:none;position:absolute;left:16px;top:88px;z-index:15;background:rgba(255,250,242,.95);border:1px solid #eadfce;border-radius:14px;padding:8px 14px;box-shadow:0 6px 20px rgba(90,66,40,.12);font-size:12px;color:#6b5844;white-space:nowrap;align-items:center;gap:10px">
+  <span>📍 当前遛狗点：<b id="walkSpotName">社区广场</b></span>
+  <a href="./walk-map-tianditu.html" style="color:#e98b4c;font-weight:700;text-decoration:none;border-left:1px solid #eadfce;padding-left:10px">换地点</a>
+</div>
+
+<div class="hint">
+  <b>怎么玩</b><br>
+  点自家宠物 = 弹出动作菜单<br>
+  点地面 = 走过去 / 主人带路<br>
+  点社区设施 = 跳圈、喝水、绕桩<br>
+  点邻居小狗 = 打招呼赚硬币<br>
+  拖拽旋转视角，滚轮缩放
+</div>
+
+<div class="hud-stats">
+  <div class="pet-name"><span id="hudName">豆包</span><span class="tag" id="hudLevel">Lv.1 初识</span></div>
+  <div class="stat"><div class="stat-label"><span>亲密度</span><span id="vAff">25</span></div><div class="bar"><i id="bAff" style="background:#f28fa6"></i></div></div>
+  <div class="stat"><div class="stat-label"><span>饱食度</span><span id="vFull">72</span></div><div class="bar"><i id="bFull" style="background:#f2b95b"></i></div></div>
+  <div class="stat"><div class="stat-label"><span>心情值</span><span id="vMood">80</span></div><div class="bar"><i id="bMood" style="background:#7cc6a0"></i></div></div>
+  <div class="hud-foot"><span class="coin">◎ <b id="vCoins">40</b></span><span id="hudNext">距 Lv.2 还差 10 亲密</span></div>
+</div>
+
+<div class="action-ring" id="actionRing"></div>
+
+<div class="panel" id="customPanel">
+  <h2>装扮我的伙伴</h2>
+  <div class="row-label">3D 形象</div>
+  <div class="chips"><button class="chip sel" id="btnModelCartoon">卡通柴犬</button><button class="chip" id="btnModelReal">Tripo 写实柴犬</button></div>
+  <div class="report-note" id="modelNote">卡通参数化模型：可换毛色/耳型/项圈，带完整关节动画。</div>
+  <div class="row-label">品种与毛色</div>
+  <div class="swatches" id="swatches"></div>
+  <div class="row-label">耳朵造型</div>
+  <div class="chips"><button class="chip sel" data-ear="perky">立耳</button><button class="chip" data-ear="floppy">垂耳</button></div>
+  <div class="row-label">项圈</div>
+  <div class="chips" id="collarChips"></div>
+  <div class="row-label">名字</div>
+  <input class="name-input" id="nameInput" value="豆包" maxlength="10">
+</div>
+
+<div class="panel" id="decorPanel">
+  <h2>布置小屋</h2>
+  <div class="row-label">选一个物件，再点房间地面摆放</div>
+  <div class="chips" id="placeables"></div>
+  <div class="report-note">布置会自动存档，下次回来还在原位。</div>
+</div>
+
+<div class="panel" id="photoPanel">
+  <h2>照片配形象</h2>
+  <div class="row-label">上传宠物照片，按三区色彩特征匹配</div>
+  <button class="act-btn primary wide" id="btnPhotoUpload">选择照片</button>
+  <div id="photoReport" class="photo-report" style="display:none"></div>
+</div>
+
+<div class="actions">
+  <button class="act-btn primary" id="btnQuickPet">摸摸头</button>
+  <button class="act-btn" id="btnQuickSit">坐下</button>
+  <button class="act-btn" id="btnQuickBall">扔球</button>
+  <button class="act-btn" id="btnModel">写实模型</button>
+  <button class="act-btn" id="btnCustom">装扮</button>
+  <button class="act-btn" id="btnDecor">布置</button>
+  <button class="act-btn" id="btnPhoto">照片配形象</button>
+  <button class="act-btn" id="btnSound">音效 开</button>
+  <button class="act-btn subtle" id="btnReset">重置存档</button>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="bubble" id="bubble"></div>
+<input type="file" id="photoInput" accept="image/*" hidden>
+
+<script>
+function showLoadError(msg) {
+  var text = '加载失败：' + String(msg || '未知错误');
+  console.error('[汪汪小社区]', text);
+  var el = document.getElementById('loading');
+  if (el) {
+    el.textContent = '';
+    var box = document.createElement('div');
+    box.style.cssText = 'padding:30px;text-align:center;font-size:13px;line-height:1.8;white-space:pre-wrap;max-width:520px';
+    box.textContent = text;
+    var retry = document.createElement('button');
+    retry.textContent = '重新加载';
+    retry.style.cssText = 'margin-top:16px;padding:9px 22px;border:none;border-radius:10px;background:#ef8b79;color:#fff;font-size:13px;font-weight:600;cursor:pointer';
+    retry.onclick = function () { location.reload(); };
+    el.appendChild(box);
+    el.appendChild(retry);
+    return;
+  }
+  var t = document.getElementById('toast');
+  if (t) { t.textContent = '运行异常：' + String(msg).slice(0, 100); t.classList.add('show'); }
+}
+window.addEventListener('error', function (e) {
+  showLoadError((e.message || e.type) + (e.filename ? '\n' + e.filename + ':' + e.lineno : ''));
+});
+window.addEventListener('unhandledrejection', function (e) {
+  showLoadError(String(e.reason && e.reason.message || e.reason));
+});
+</script>
+<script type="module" src="./src/game.js?v=audit2"></script>
+</body>
+</html>

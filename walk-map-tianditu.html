@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>汪汪小社区 · 选择遛狗地点（天地图）</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #3a3129; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+
+  .topbar {
+    position: absolute; left: 16px; top: 16px; right: 16px; z-index: 20;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap; pointer-events: none;
+  }
+  .brand, .searchbar { pointer-events: auto; background: rgba(255,252,246,.96); backdrop-filter: blur(8px);
+    border: 1px solid #eadfce; border-radius: 16px; box-shadow: 0 8px 28px rgba(90,66,40,.14); }
+  .brand { padding: 10px 16px; }
+  .brand h1 { margin: 0; font-size: 17px; letter-spacing: .3px; }
+  .brand p { margin: 2px 0 0; font-size: 11px; color: #9a8b78; }
+  .searchbar { display: flex; align-items: center; gap: 8px; padding: 7px 9px; flex: 1; min-width: 300px; max-width: 620px; }
+  .searchbar input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 13px; color: #3a3129; min-width: 90px; }
+  .searchbar select { border: 1px solid #e8ddcc; background: #fff; border-radius: 9px; padding: 6px 8px; font-size: 12px; color: #5b4c3d; outline: 0; }
+  .btn { border: 0; border-radius: 10px; padding: 8px 13px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: transform .12s, filter .12s; }
+  .btn:hover { transform: translateY(-1px); filter: brightness(1.04); }
+  .btn.primary { background: #e98b4c; color: #fff; box-shadow: 0 4px 12px rgba(233,139,76,.3); }
+  .btn.ghost { background: transparent; color: #8b7a67; border: 1px solid #e8ddcc; }
+
+  .panel {
+    position: absolute; right: 16px; top: 88px; bottom: 16px; width: 340px; z-index: 20;
+    background: rgba(255,252,246,.97); backdrop-filter: blur(10px);
+    border: 1px solid #eadfce; border-radius: 18px; box-shadow: 0 10px 34px rgba(90,66,40,.16);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .panel-head { padding: 14px 16px 10px; border-bottom: 1px solid #f0e7d9; }
+  .panel-head h2 { margin: 0; font-size: 15px; }
+  .panel-head p { margin: 4px 0 0; font-size: 11px; color: #9a8b78; line-height: 1.5; }
+  .list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .card { background: #fff; border: 1.5px solid #f0e7d9; border-radius: 13px; padding: 10px 12px; cursor: pointer; transition: border-color .15s, transform .12s; }
+  .card:hover { border-color: #f0b98d; transform: translateX(-2px); }
+  .card.sel { border-color: #e98b4c; box-shadow: 0 4px 14px rgba(233,139,76,.18); background: #fff9f1; }
+  .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .card-title { font-size: 13px; font-weight: 700; line-height: 1.35; }
+  .card-dist { font-size: 11px; color: #e98b4c; font-weight: 700; white-space: nowrap; }
+  .card-addr { font-size: 11px; color: #9a8b78; margin-top: 4px; line-height: 1.4; }
+  .card-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
+  .tag { font-size: 10px; padding: 2px 7px; border-radius: 6px; background: #f3eadc; color: #8a6d4f; }
+  .tag.good { background: #e6f5ec; color: #3d8f63; }
+  .tag.warn { background: #fff1e3; color: #c07a3a; }
+  .tag.ring3 { background: #fff1e3; color: #c07a3a; }
+  .tag.ring5 { background: #eef2fa; color: #5b73a8; }
+  .group-head { font-size: 11px; font-weight: 700; color: #9a8b78; padding: 6px 4px 2px; letter-spacing: .4px; }
+  .card.home { border-color: #9bd4b5; background: #f4fbf6; }
+  .card.home:hover { border-color: #3d8f63; }
+  .locbar { position: absolute; left: 16px; top: 78px; z-index: 20; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; pointer-events: none; }
+  .locbar span { pointer-events: auto; background: rgba(255,252,246,.96); border: 1px solid #eadfce; border-radius: 12px; padding: 5px 11px; font-size: 11px; color: #6b5844; box-shadow: 0 4px 14px rgba(90,66,40,.1); }
+  .locbar .home-tag { background: #e6f5ec; color: #3d8f63; border-color: #cfe8d9; font-weight: 700; }
+  .panel-foot { padding: 12px 14px 14px; border-top: 1px solid #f0e7d9; background: #fffaf2; }
+  .selected-name { font-size: 13px; font-weight: 700; margin-bottom: 3px; }
+  .selected-meta { font-size: 11px; color: #9a8b78; margin-bottom: 10px; line-height: 1.45; }
+  .go-btn { width: 100%; padding: 11px; font-size: 14px; border-radius: 12px; }
+  .go-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  .note { margin-top: 8px; font-size: 10px; color: #ab9b87; line-height: 1.5; }
+
+  .config {
+    display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 40;
+    background: #fffdf8; border: 1px solid #eadfce; border-radius: 18px; padding: 24px; width: min(520px, 92vw);
+    box-shadow: 0 16px 50px rgba(60,40,20,.22);
+  }
+  .config h3 { margin: 0 0 8px; font-size: 16px; }
+  .config p { margin: 0 0 14px; font-size: 12px; color: #8a7a68; line-height: 1.75; }
+  .config code { background: #f3eadc; padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+  .config .row { display: flex; gap: 8px; }
+  .config input { flex: 1; border: 1px solid #e5dac9; border-radius: 9px; padding: 8px 10px; font-size: 12px; outline: 0; }
+  .config .hintline { margin-top: 10px; font-size: 11px; color: #c07a3a; min-height: 16px; line-height: 1.6; }
+  .config .remember { display: flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 11px; color: #6b5844; cursor: pointer; }
+  .config .switchline { margin-top: 10px; padding-top: 10px; border-top: 1px solid #f0e7d9; font-size: 11px; color: #9a8b78; }
+  .config .switchline a { color: #e98b4c; font-weight: 700; text-decoration: none; }
+  .brand .alt { display: inline-block; margin-left: 8px; padding-left: 8px; border-left: 1px solid #eadfce; color: #e98b4c; font-size: 11px; font-weight: 700; text-decoration: none; }
+  .status { position: absolute; left: 50%; top: 116px; transform: translateX(-50%); z-index: 25;
+    background: rgba(58,49,41,.88); color: #fff; padding: 7px 14px; border-radius: 20px; font-size: 11px; display: none; }
+  @media (max-width: 860px) {
+    .panel { left: 16px; right: 16px; top: auto; bottom: 16px; width: auto; height: 42vh; }
+    .locbar { left: 16px; right: 16px; top: auto; bottom: calc(42vh + 28px); }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="topbar">
+  <div class="brand"><h1>🐾 汪汪小社区 · 出门遛狗</h1><p>天地图底图 · 挑一个遛狗点，再带狗狗进入广场 <a class="alt" href="./walk-map.html">切腾讯底图</a></p></div>
+  <div class="searchbar">
+    <select id="citySel" title="切换城市中心">
+      <option value="bj">北京</option><option value="sh">上海</option><option value="gz">广州</option>
+      <option value="sz">深圳</option><option value="cd">成都</option><option value="hz">杭州</option>
+    </select>
+    <input id="kwInput" value="公园" placeholder="输入地点关键词，如 公园 / 绿地 / 宠物">
+    <button class="btn ghost" id="btnLocate">📍 重新定位</button>
+    <button class="btn ghost" id="btnHere">按地图中心搜</button>
+    <button class="btn primary" id="btnSearch">搜索周边</button>
+  </div>
+</div>
+
+<div class="locbar"><span id="locText">📍 正在获取当前定位…</span><span id="locSub"></span></div>
+
+<div class="panel">
+  <div class="panel-head">
+    <h2>附近可遛狗的地方</h2>
+    <p id="panelSub">先定位，再按小区内 → 3 公里 → 5 公里推荐…</p>
+  </div>
+  <div class="list" id="spotList"></div>
+  <div class="panel-foot">
+    <div class="selected-name" id="selName">还没选地点</div>
+    <div class="selected-meta" id="selMeta">点地图上的爪印，或点右侧列表挑一个地方</div>
+    <button class="btn primary go-btn" id="btnGo" disabled>带狗狗去这里遛弯 →</button>
+    <div class="note">优先按当前定位推荐小区内遛狗，再依次检索 3 公里、5 公里内公园；具体是否允许携宠请以现场规定为准。<br>底图：国家地理信息公共服务平台天地图（CGCS2000）· 定位仅用于周边检索，不上传我方服务</div>
+  </div>
+</div>
+
+<div class="config" id="configBox">
+  <h3>天地图 Key 未就绪</h3>
+  <p>默认已由本机加密配置服务运行时解密注入，无需手动输入。若看到此窗口，请先启动 <code>node 工具/local-map-server.mjs</code>。<br>
+  天地图要求把 Key 写在 JS API 地址里：<code>https://api.tianditu.gov.cn/api?v=4.0&amp;tk=您的密钥</code>。<br>
+  本页不把 Key 写进源码：临时粘贴后只保存在你本机浏览器，不会进入项目文件。<br>
+  请在 <b>天地图 API 控制台 → 应用管理 → 创建应用</b> 申请 <b>「浏览器端」</b> 类型的 Key；域名白名单留空表示不限域名，本地 <code>127.0.0.1</code> 调试可直接通过，上线再填正式域名。<br>
+  若 Key 类型选成「服务端」或域名不在白名单，会报 <code>301001</code> 且底图空白。</p>
+  <div class="row"><input id="tkInput" placeholder="粘贴你申请的天地图浏览器端 Key (tk)" autocomplete="off"><button class="btn primary" id="btnLoadTk">加载地图</button></div>
+  <div class="hintline" id="cfgHint"></div>
+  <label class="remember"><input type="checkbox" id="chkRemember"> 记住此 Key（仅保存于本机浏览器，不写入项目文件）</label>
+  <div class="switchline">暂不想配置天地图 Key？<a href="./walk-map.html">改用腾讯地图代理底图 →</a></div>
+</div>
+<div class="status" id="status"></div>
+
+<script>
+// 非默认场景：必须自行申请天地图 Key 并替换下面这处占位符
+const TIANDITU_TK = 'Please apply for your own key at the Tianditu Open Platform and replace this placeholder';
+
+// 城市中心（CGCS2000 近似经纬度）
+const CITIES = {
+  bj: { name: '北京', lng: 116.4074, lat: 39.9042 },
+  sh: { name: '上海', lng: 121.4737, lat: 31.2304 },
+  gz: { name: '广州', lng: 113.2644, lat: 23.1291 },
+  sz: { name: '深圳', lng: 114.0579, lat: 22.5431 },
+  cd: { name: '成都', lng: 104.0668, lat: 30.5728 },
+  hz: { name: '杭州', lng: 120.1551, lat: 30.2741 },
+};
+
+// 离线示例点：CGCS2000 近似坐标，正式以 T.LocalSearch 检索结果为准
+const SAMPLE = {
+  bj: [
+    { title: '朝阳公园', address: '朝阳区朝阳公园南路1号', lat: 39.9450, lng: 116.4768, category: '公园' },
+    { title: '奥林匹克森林公园', address: '朝阳区科荟路33号', lat: 40.0168, lng: 116.3893, category: '公园' },
+    { title: '天坛公园', address: '东城区天坛东里甲1号', lat: 39.8816, lng: 116.4038, category: '公园' },
+    { title: '玉渊潭公园', address: '海淀区西三环中路10号', lat: 39.9151, lng: 116.3194, category: '公园' },
+  ],
+  sh: [
+    { title: '世纪公园', address: '浦东新区锦绣路1001号', lat: 31.2144, lng: 121.5500, category: '公园' },
+    { title: '中山公园', address: '长宁区长宁路780号', lat: 31.2196, lng: 121.4138, category: '公园' },
+  ],
+  gz: [
+    { title: '越秀公园', address: '越秀区解放北路988号', lat: 23.1341, lng: 113.2612, category: '公园' },
+    { title: '天河公园', address: '天河区黄埔大道中208号', lat: 23.1300, lng: 113.3591, category: '公园' },
+  ],
+  sz: [
+    { title: '莲花山公园', address: '福田区红荔路6030号', lat: 22.5546, lng: 114.0558, category: '公园' },
+    { title: '深圳湾公园', address: '福田区滨海大道', lat: 22.5179, lng: 113.9538, category: '公园' },
+  ],
+  cd: [
+    { title: '人民公园', address: '青羊区少城路12号', lat: 30.6680, lng: 104.0531, category: '公园' },
+    { title: '浣花溪公园', address: '青羊区浣花南路', lat: 30.6498, lng: 104.0258, category: '公园' },
+  ],
+  hz: [
+    { title: '西湖公园', address: '西湖区龙井路1号', lat: 30.2424, lng: 120.1401, category: '公园' },
+    { title: '太子湾公园', address: '西湖区南山路5-1号', lat: 30.2288, lng: 120.1342, category: '公园' },
+  ],
+};
+
+const $ = id => document.getElementById(id);
+let map = null, localSearch = null, localSearchWide = null, geocoder = null, markerMap = new Map();
+let iconNormal = null, iconSel = null, iconHome = null, iconRing5 = null;
+let spots = [], selected = null, currentCity = 'bj';
+let userLoc = null, locatedByGps = false, homeInfo = null;
+let searchSeq = 0;
+const RING3 = 3000, RING5 = 5000;
+
+function toast(msg, ms = 2600) {
+  const el = $('status');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.style.display = 'none'; }, ms);
+}
+function escapeHtml(x) {
+  return String(x || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+function pinSvg(color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="46" viewBox="0 0 36 46">
+    <path d="M18 2C9.7 2 3 8.7 3 17c0 10.3 15 27 15 27s15-16.7 15-27C33 8.7 26.3 2 18 2z" fill="${color}" stroke="#fff" stroke-width="2.5"/>
+    <circle cx="18" cy="17" r="9" fill="#fff" opacity=".92"/>
+    <circle cx="18" cy="19" r="3.4" fill="${color}"/>
+    <circle cx="13.2" cy="14.6" r="1.8" fill="${color}"/>
+    <circle cx="16.4" cy="12.6" r="1.8" fill="${color}"/>
+    <circle cx="19.8" cy="12.6" r="1.8" fill="${color}"/>
+    <circle cx="22.8" cy="14.6" r="1.8" fill="${color}"/>
+  </svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+function tagsFor(s) {
+  const t = `${s.title} ${s.category || ''}`;
+  const out = [];
+  if (s.ring === 'home') out.push(['小区内就近', 'good'], ['牵绳文明遛弯', 'good']);
+  if (/公园|绿地|花园|园林|植物园/.test(t)) out.push(['公园绿地', 'good']);
+  if (/广场|绿道|步道|滨江|河畔|湖|湿地/.test(t)) out.push(['开阔步道', 'good']);
+  if (/宠物|犬|dog/i.test(t)) out.push(['宠物友好', 'good']);
+  if (s.ring === 'home') return out.slice(0, 2);
+  if (!out.length) out.push(['请确认携宠规定', 'warn']);
+  return out;
+}
+function haversine(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+function parseDistance(v) {
+  if (v == null) return null;
+  const m = String(v).trim().match(/([\d.]+)\s*(km|米|m)/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return /km/i.test(m[2]) ? n * 1000 : n;
+}
+function fmtDist(d) {
+  if (d == null || !isFinite(d)) return '';
+  return d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m';
+}
+function parsePoiLonlat(v) {
+  if (!v) return null;
+  if (typeof v === 'object' && v.lng !== undefined) return { lng: Number(v.lng), lat: Number(v.lat) };
+  const parts = String(v).trim().split(/[\s,]+/);
+  if (parts.length < 2) return null;
+  return { lng: Number(parts[0]), lat: Number(parts[1]) };
+}
+const HOME_RE = /(小区|花园|家园|雅苑|名苑|名邸|公寓|新村|山庄|庭院|宿舍|大院|居民区|住宅区|社区)/;
+const NON_HOME_RE = /(公园|大厦|写字楼|有限公司|街道办|医院|学校|酒店|商场|广场)/;
+function homeFromAddress(addr) {
+  if (!addr || NON_HOME_RE.test(addr)) return null;
+  const m = addr.match(/([^，,、\s]{1,14}(?:小区|花园|家园|雅苑|名苑|名邸|公寓|新村|山庄|庭院|宿舍|大院|社区|里))/);
+  return m ? m[1] : (HOME_RE.test(addr) ? addr.slice(0, 14) : null);
+}
+function iconFor(s) {
+  if (selected && selected.id === s.id) return iconSel;
+  if (s.ring === 'home') return iconHome;
+  if (s.ring === '5km') return iconRing5;
+  return iconNormal;
+}
+function renderMarkers() {
+  if (!map) return;
+  map.clearOverLays();
+  markerMap.clear();
+  spots.forEach((s, i) => {
+    const m = new T.Marker(new T.LngLat(s.lng, s.lat), { icon: iconFor(s) });
+    m.addEventListener('click', () => selectSpot(i, false));
+    map.addOverLay(m);
+    markerMap.set(s.id, m);
+  });
+}
+function renderList() {
+  const box = $('spotList');
+  box.innerHTML = '';
+  const groups = [
+    ['home', '🏠 小区内遛狗'],
+    ['3km', '📍 3 公里内公园'],
+    ['5km', '🧭 3–5 公里公园'],
+    ['kw', '🔎 关键词检索'],
+  ];
+  groups.forEach(([key, label]) => {
+    const list = spots.map((s, i) => ({ s, i })).filter(({ s }) => s.ring === key);
+    if (!list.length) return;
+    const head = document.createElement('div');
+    head.className = 'group-head';
+    head.textContent = label;
+    box.appendChild(head);
+    list.forEach(({ s, i }) => {
+      const card = document.createElement('div');
+      card.className = 'card' + (s.ring === 'home' ? ' home' : '') + (selected && selected.id === s.id ? ' sel' : '');
+      const dist = s.ring === 'home' ? '就近' : fmtDist(s._distance);
+      const tags = tagsFor(s).map(([txt, cls]) => `<span class="tag ${cls}">${txt}</span>`).join('');
+      card.innerHTML = `<div class="card-top"><div class="card-title">${escapeHtml(s.title)}</div>${dist ? `<div class="card-dist">${dist}</div>` : ''}</div>
+        <div class="card-addr">${escapeHtml(s.address || s.category || '')}</div><div class="card-tags">${tags}</div>`;
+      card.onclick = () => selectSpot(i, true);
+      box.appendChild(card);
+    });
+  });
+}
+function selectSpot(i, pan) {
+  selected = spots[i];
+  if (pan && map) { map.panTo(new T.LngLat(selected.lng, selected.lat)); map.setZoom(Math.max(map.getZoom(), 14)); }
+  $('selName').textContent = '📍 ' + selected.title;
+  $('selMeta').textContent = (selected.address || '') + (selected.ring === 'home' ? ' · 小区内就近遛弯' : (selected._distance ? ' · 距定位点 ' + fmtDist(selected._distance) : ''));
+  $('btnGo').disabled = false;
+  renderMarkers();
+  renderList();
+}
+function setSpots(items, sub) {
+  spots = items.map((s, i) => ({ ...s, id: s.id || ('spot-' + i) }));
+  selected = null;
+  $('btnGo').disabled = true;
+  $('selName').textContent = '还没选地点';
+  $('selMeta').textContent = '点地图上的爪印，或点右侧列表挑一个地方';
+  $('panelSub').textContent = sub;
+  renderMarkers();
+  renderList();
+}
+function useSample(cityKey, reason) {
+  setSpots((SAMPLE[cityKey] || SAMPLE.bj).map(s => ({ ...s, ring: 'kw' })), `${CITIES[cityKey].name} · 离线示例点位（${reason}）`);
+  if (reason.indexOf('未配置') < 0 && reason.indexOf('加密') < 0) toast('地名搜索暂不可用，已显示示例点位');
+}
+function getPosition(timeout = 8000) {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) { resolve(null); return; }
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({ lng: pos.coords.longitude, lat: pos.coords.latitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout, maximumAge: 60000 }
+    );
+  });
+}
+function reverseGeocode(ll) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
+    try {
+      geocoder = geocoder || new T.Geocoder();
+      geocoder.getLocation(new T.LngLat(ll.lng, ll.lat), r => {
+        try { finish(r && r.getStatus && r.getStatus() === 0 ? (r.getAddress() || '') : ''); }
+        catch (_) { finish(''); }
+      });
+      setTimeout(() => finish(''), 5000);
+    } catch (_) { finish(''); }
+  });
+}
+function nearbySearch(kw, ll, radius, seq, ring, capacity = 14) {
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
+    const engine = capacity > 14 ? localSearchWide : localSearch;
+    if (!engine) { finish([]); return; }
+    try {
+      engine.setSearchCompleteCallback(r => {
+        if (seq !== searchSeq) { finish([]); return; }
+        try {
+          const pois = r && r.getPois ? r.getPois() : [];
+          const items = pois.map(p => {
+            const loc = parsePoiLonlat(p.lonlat);
+            if (!loc) return null;
+            const d = parseDistance(p.distance) ?? Math.round(haversine(ll, loc));
+            return { id: p.uid || p.hotPointID || (p.name + '@' + p.lonlat), title: p.name,
+              address: p.address, category: p.poiType || kw, lng: loc.lng, lat: loc.lat, _distance: d, ring };
+          }).filter(Boolean);
+          finish(items);
+        } catch (_) { finish([]); }
+      });
+      engine.searchNearby(kw, new T.LngLat(ll.lng, ll.lat), radius);
+      setTimeout(() => finish([]), 8000);
+    } catch (e) {
+      console.warn('nearbySearch failed:', e);
+      finish([]);
+    }
+  });
+}
+async function detectHome(ll, addr) {
+  const fromAddr = homeFromAddress(addr);
+  if (fromAddr) return { name: fromAddr, address: addr };
+  const hits = await nearbySearch('小区', ll, 200, searchSeq, 'home', 5);
+  const hit = hits.find(s => s._distance <= 180 && !/公园/.test(s.title || ''));
+  return hit ? { name: hit.title, address: addr || (hit.address || '定位所在小区') } : null;
+}
+async function runTieredFrom(ll, isGps) {
+  const seq = ++searchSeq;
+  userLoc = ll;
+  locatedByGps = isGps;
+  if (map) map.centerAndZoom(new T.LngLat(ll.lng, ll.lat), isGps ? 15 : 13);
+  setSpots([], isGps ? '定位完成，正在判断是否在小区内…' : `${CITIES[currentCity].name}中心 · 先搜 3 公里公园…`);
+
+  const addr = isGps ? await reverseGeocode(ll) : '';
+  if (seq !== searchSeq) return;
+  $('locText').textContent = isGps
+    ? '📍 已定位：' + (addr ? addr.slice(0, 26) + (addr.length > 26 ? '…' : '') : `${ll.lat.toFixed(4)}, ${ll.lng.toFixed(4)}`)
+    : '📍 未定位 · 以' + CITIES[currentCity].name + '中心推荐';
+
+  homeInfo = isGps ? await detectHome(ll, addr) : null;
+  if (seq !== searchSeq) return;
+  $('locSub').textContent = homeInfo ? '🏠 小区内：' + homeInfo.name : (isGps ? '按定位先搜 3km、再搜 5km 公园' : '点「重新定位」可按真实位置推荐');
+  $('locSub').className = homeInfo ? 'home-tag' : '';
+
+  const homeCard = homeInfo ? [{
+    id: 'home-walk', title: homeInfo.name + ' · 小区内遛狗', address: homeInfo.address,
+    category: '小区内', lat: ll.lat, lng: ll.lng, _distance: 0, ring: 'home',
+  }] : [];
+  $('panelSub').textContent = '正在搜索 3 公里内公园…';
+  const near = await nearbySearch('公园', ll, RING3, seq, '3km', 14);
+  if (seq !== searchSeq) return;
+  const nearItems = near.slice(0, 10);
+  setSpots([...homeCard, ...nearItems], nearItems.length
+    ? `3 公里内 ${nearItems.length} 处 · 正在扩大到 5 公里…`
+    : '3 公里内暂无公园 · 正在扩大到 5 公里…');
+
+  const wider = await nearbySearch('公园', ll, RING5, seq, '5km', 50);
+  if (seq !== searchSeq) return;
+  const keyOf = s => s.title + '|' + s.lng.toFixed(4) + ',' + s.lat.toFixed(4);
+  const seen = new Set([...homeCard, ...nearItems].map(keyOf));
+  const farItems = wider.filter(s => {
+    const k = keyOf(s);
+    if (seen.has(k) || s._distance <= RING3) return false;
+    seen.add(k); return true;
+  }).slice(0, 10);
+  setSpots([...homeCard, ...nearItems, ...farItems],
+    `小区内${homeCard.length ? '推荐 + ' : '无 · '}3km 内 ${nearItems.length} 处 · 3–5km ${farItems.length} 处`);
+  if (!nearItems.length && !farItems.length && !homeCard.length) useSample(currentCity, '周边暂无公园结果');
+}
+async function locateAndRun() {
+  if (!localSearch) return;
+  $('locText').textContent = '📍 正在获取当前定位…';
+  $('locSub').textContent = '';
+  const pos = await getPosition();
+  const city = CITIES[currentCity];
+  await runTieredFrom(pos || { lng: city.lng, lat: city.lat }, !!pos);
+}
+async function searchByKeyword() {
+  const kw = ($('kwInput').value || '公园').trim();
+  if (!localSearch) { useSample(currentCity, '地图未就绪'); return; }
+  const seq = ++searchSeq;
+  const base = userLoc || CITIES[currentCity];
+  $('panelSub').textContent = `正在搜 5 公里内「${kw}」…`;
+  const items = await nearbySearch(kw, base, RING5, seq, 'kw', 30);
+  if (seq !== searchSeq) return;
+  if (!items.length) { useSample(currentCity, '无检索结果'); return; }
+  setSpots(items.slice(0, 14), `5 公里内「${kw}」共 ${items.length} 处`);
+}
+function searchByCenter() {
+  if (!localSearch) { useSample(currentCity, '地图未就绪'); return; }
+  ++searchSeq;
+  const kw = ($('kwInput').value || '公园').trim();
+  $('panelSub').textContent = `按地图中心检索「${kw}」…`;
+  try {
+    localSearch.setSearchCompleteCallback(r => {
+      try {
+        const pois = r && r.getPois ? r.getPois() : [];
+        const c = map ? map.getCenter() : CITIES[currentCity];
+        const base = { lng: c.lng, lat: c.lat };
+        const items = pois.map(p => {
+          const loc = parsePoiLonlat(p.lonlat);
+          if (!loc) return null;
+          return { id: p.uid || p.hotPointID || p.name, title: p.name, address: p.address,
+            category: p.poiType || kw, lng: loc.lng, lat: loc.lat,
+            _distance: parseDistance(p.distance) ?? Math.round(haversine(base, loc)), ring: 'kw' };
+        }).filter(Boolean);
+        if (!items.length) { useSample(currentCity, '无检索结果'); return; }
+        setSpots(items.slice(0, 14), `地图中心「${kw}」共 ${items.length} 处`);
+      } catch (_) { useSample(currentCity, '解析失败'); }
+    });
+    localSearch.search(kw);
+  } catch (e) {
+    console.warn('LocalSearch failed:', e);
+    useSample(currentCity, '检索服务不可用');
+  }
+}
+function initMap() {
+  if (typeof T === 'undefined' || !T.Map) { $('configBox').style.display = 'block'; return; }
+  // SDK 的 LocalSearch 服务类偶尔晚于 script onload 注入，等待就绪再初始化
+  if (typeof T.LocalSearch !== 'function') {
+    initMap._retry = (initMap._retry || 0) + 1;
+    if (initMap._retry <= 20) { setTimeout(initMap, 150); return; }
+    initMap._retry = 0;
+    useSample(currentCity, '检索模块未就绪');
+    return;
+  }
+  initMap._retry = 0;
+  const city = CITIES[currentCity];
+  map = new T.Map('map', { projection: 'EPSG:4326' });
+  map.centerAndZoom(new T.LngLat(city.lng, city.lat), 13);
+  iconNormal = new T.Icon({ iconUrl: pinSvg('#e98b4c'), iconSize: new T.Point(36, 46), iconAnchor: new T.Point(18, 45) });
+  iconSel = new T.Icon({ iconUrl: pinSvg('#d9534f'), iconSize: new T.Point(44, 56), iconAnchor: new T.Point(22, 55) });
+  iconHome = new T.Icon({ iconUrl: pinSvg('#3d8f63'), iconSize: new T.Point(36, 46), iconAnchor: new T.Point(18, 45) });
+  iconRing5 = new T.Icon({ iconUrl: pinSvg('#5b73a8'), iconSize: new T.Point(36, 46), iconAnchor: new T.Point(18, 45) });
+  localSearch = new T.LocalSearch(map, { pageCapacity: 14, autoViewport: false });
+  localSearchWide = new T.LocalSearch(map, { pageCapacity: 50, autoViewport: false });
+  locateAndRun();
+}
+function loadSdk(tk) {
+  const s = document.createElement('script');
+  s.src = 'https://api.tianditu.gov.cn/api?v=4.0&tk=' + encodeURIComponent(tk);
+  s.onload = () => {
+    $('configBox').style.display = 'none';
+    if (typeof T === 'undefined' || !T.Map) {
+      $('cfgHint').textContent = 'SDK 已加载但 T 对象不可用：请确认 Key 为「浏览器端」类型且未超限。';
+      $('configBox').style.display = 'block';
+      return;
+    }
+    initMap();
+    // 301001（Key 类型/白名单不符）时底图瓦片不会出图，给出可操作的诊断
+    setTimeout(() => {
+      if (map && !document.querySelector('#map img') && !document.querySelector('#map canvas')) {
+        $('cfgHint').textContent = '底图瓦片未加载（常见为错误码 301001）：请确认 Key 类型为「浏览器端」、域名白名单包含当前访问地址或留空、且本机可访问 api.tianditu.gov.cn。';
+        $('configBox').style.display = 'block';
+      }
+    }, 3000);
+  };
+  s.onerror = () => { $('cfgHint').textContent = 'SDK 加载失败，请检查网络与 Key。'; $('configBox').style.display = 'block'; };
+  document.head.appendChild(s);
+}
+function savedKey() {
+  try { return localStorage.getItem('wangwang_tianditu_tk') || sessionStorage.getItem('wangwang_tianditu_tk') || ''; }
+  catch (_) { return ''; }
+}
+async function boot() {
+  const hardcoded = TIANDITU_TK && TIANDITU_TK.indexOf('Please apply') !== 0;
+  const tk = hardcoded ? TIANDITU_TK : savedKey();
+  if (tk) { loadSdk(tk); return; }
+  // 默认从本机加密配置服务运行时解密获取，页面不落地明文 Key
+  try {
+    const res = await fetch('/__map_key', { cache: 'no-store' });
+    const data = await res.json();
+    if (data && data.ok && data.tk) {
+      $('panelSub').textContent = '正在加载天地图底图…';
+      loadSdk(data.tk);
+      return;
+    }
+  } catch (_) {}
+  $('configBox').style.display = 'block';
+  useSample(currentCity, '加密配置未就绪');
+  $('cfgHint').textContent = '未检测到本机加密配置服务。请运行 node 工具/local-map-server.mjs 启动服务，或临时粘贴 Key。';
+}
+
+$('btnLocate').onclick = locateAndRun;
+$('btnSearch').onclick = searchByKeyword;
+$('btnHere').onclick = searchByCenter;
+$('citySel').onchange = e => {
+  currentCity = e.target.value;
+  const c = CITIES[currentCity];
+  runTieredFrom({ lng: c.lng, lat: c.lat }, false);
+};
+$('kwInput').onkeydown = e => { if (e.key === 'Enter') searchByKeyword(); };
+$('btnGo').onclick = () => {
+  if (!selected) return;
+  try {
+    localStorage.setItem('wangwang_walk_spot', JSON.stringify({
+      title: selected.title, address: selected.address, lat: selected.lat, lng: selected.lng,
+    }));
+  } catch (_) {}
+  window.location.href = './index.html?scene=park&spot=' + encodeURIComponent(selected.title);
+};
+$('btnLoadTk').onclick = () => {
+  const tk = ($('tkInput').value || '').trim();
+  if (!tk) { $('cfgHint').textContent = '请先粘贴天地图浏览器端 Key'; return; }
+  try {
+    if ($('chkRemember').checked) {
+      localStorage.setItem('wangwang_tianditu_tk', tk);
+      sessionStorage.removeItem('wangwang_tianditu_tk');
+    } else {
+      sessionStorage.setItem('wangwang_tianditu_tk', tk);
+      localStorage.removeItem('wangwang_tianditu_tk');
+    }
+  } catch (_) {}
+  $('cfgHint').textContent = '正在加载天地图 SDK…';
+  loadSdk(tk);
+};
+
+if (document.readyState === 'complete') boot();
+else window.addEventListener('load', boot);
+</script>
+</body>
+</html>

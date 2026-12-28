@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>汪汪小社区 · 选择遛狗地点</title>
+<script>
+  // 腾讯位置服务官方 _TMapSecurityConfig 代理模式：前端零 key，请求由 WorkBuddy 本地代理转发
+  window._TMapSecurityConfig = {
+    serviceHost: 'http://127.0.0.1:__WB_HTTP_PORT__/_TMapService/_wbt/__WB_TMAP_SECRET__',
+  };
+</script>
+<script src="https://map.qq.com/api/gljs?v=1.exp&libraries=service"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #3a3129; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  .topbar {
+    position: absolute; left: 16px; top: 16px; right: 16px; z-index: 20;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    pointer-events: none;
+  }
+  .brand, .searchbar { pointer-events: auto; background: rgba(255,252,246,.96); backdrop-filter: blur(8px);
+    border: 1px solid #eadfce; border-radius: 16px; box-shadow: 0 8px 28px rgba(90,66,40,.14); }
+  .brand { padding: 10px 16px; }
+  .brand h1 { margin: 0; font-size: 17px; letter-spacing: .3px; }
+  .brand p { margin: 2px 0 0; font-size: 11px; color: #9a8b78; }
+  .searchbar { display: flex; align-items: center; gap: 8px; padding: 7px 9px; flex: 1; min-width: 300px; max-width: 620px; }
+  .searchbar input { flex: 1; border: 0; outline: 0; background: transparent; font-size: 13px; color: #3a3129; min-width: 90px; }
+  .searchbar select { border: 1px solid #e8ddcc; background: #fff; border-radius: 9px; padding: 6px 8px; font-size: 12px; color: #5b4c3d; outline: 0; }
+  .btn { border: 0; border-radius: 10px; padding: 8px 13px; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: transform .12s, filter .12s; }
+  .btn:hover { transform: translateY(-1px); filter: brightness(1.04); }
+  .btn.primary { background: #e98b4c; color: #fff; box-shadow: 0 4px 12px rgba(233,139,76,.3); }
+  .btn.soft { background: #f3eadc; color: #7a6045; }
+  .btn.ghost { background: transparent; color: #8b7a67; border: 1px solid #e8ddcc; }
+
+  .panel {
+    position: absolute; right: 16px; top: 88px; bottom: 16px; width: 340px; z-index: 20;
+    background: rgba(255,252,246,.97); backdrop-filter: blur(10px);
+    border: 1px solid #eadfce; border-radius: 18px; box-shadow: 0 10px 34px rgba(90,66,40,.16);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .panel-head { padding: 14px 16px 10px; border-bottom: 1px solid #f0e7d9; }
+  .panel-head h2 { margin: 0; font-size: 15px; }
+  .panel-head p { margin: 4px 0 0; font-size: 11px; color: #9a8b78; line-height: 1.5; }
+  .list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .card {
+    background: #fff; border: 1.5px solid #f0e7d9; border-radius: 13px; padding: 10px 12px;
+    cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .12s;
+  }
+  .card:hover { border-color: #f0b98d; transform: translateX(-2px); }
+  .card.sel { border-color: #e98b4c; box-shadow: 0 4px 14px rgba(233,139,76,.18); background: #fff9f1; }
+  .card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .card-title { font-size: 13px; font-weight: 700; line-height: 1.35; }
+  .card-dist { font-size: 11px; color: #e98b4c; font-weight: 700; white-space: nowrap; }
+  .card-addr { font-size: 11px; color: #9a8b78; margin-top: 4px; line-height: 1.4; }
+  .card-tags { display: flex; gap: 5px; flex-wrap: wrap; margin-top: 7px; }
+  .tag { font-size: 10px; padding: 2px 7px; border-radius: 6px; background: #f3eadc; color: #8a6d4f; }
+  .tag.good { background: #e6f5ec; color: #3d8f63; }
+  .tag.warn { background: #fff1e3; color: #c07a3a; }
+
+  .panel-foot { padding: 12px 14px 14px; border-top: 1px solid #f0e7d9; background: #fffaf2; }
+  .selected-name { font-size: 13px; font-weight: 700; margin-bottom: 3px; }
+  .selected-meta { font-size: 11px; color: #9a8b78; margin-bottom: 10px; line-height: 1.45; }
+  .go-btn { width: 100%; padding: 11px; font-size: 14px; border-radius: 12px; }
+  .go-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  .note { margin-top: 8px; font-size: 10px; color: #ab9b87; line-height: 1.5; }
+
+  /* 不设左下角浮层，避免遮挡腾讯地图版权与审图号 */
+
+  .fallback {
+    display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 40;
+    background: #fffdf8; border: 1px solid #eadfce; border-radius: 18px; padding: 24px; width: min(480px, 92vw);
+    box-shadow: 0 16px 50px rgba(60,40,20,.22); text-align: center;
+  }
+  .fallback h3 { margin: 0 0 8px; font-size: 16px; }
+  .fallback p { margin: 0 0 14px; font-size: 12px; color: #8a7a68; line-height: 1.7; text-align: left; }
+  .fallback .row { display: flex; gap: 8px; }
+  .fallback input { flex: 1; border: 1px solid #e5dac9; border-radius: 9px; padding: 8px 10px; font-size: 12px; outline: 0; }
+  .status { position: absolute; left: 50%; top: 76px; transform: translateX(-50%); z-index: 25;
+    background: rgba(58,49,41,.88); color: #fff; padding: 7px 14px; border-radius: 20px; font-size: 11px; display: none; }
+  @media (max-width: 860px) {
+    .panel { left: 16px; right: 16px; top: auto; bottom: 16px; width: auto; height: 42vh; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="topbar">
+  <div class="brand"><h1>🐾 汪汪小社区 · 出门遛狗</h1><p>在真实地图上挑一个遛狗点，再带狗狗进入广场 · <a href="./walk-map-tianditu.html" style="color:#e98b4c;font-weight:700;text-decoration:none">切天地图</a></p></div>
+  <div class="searchbar">
+    <select id="citySel" title="切换城市中心">
+      <option value="bj">北京</option><option value="sh">上海</option><option value="gz">广州</option>
+      <option value="sz">深圳</option><option value="cd">成都</option><option value="hz">杭州</option>
+    </select>
+    <input id="kwInput" value="公园" placeholder="输入地点关键词，如 公园 / 绿地 / 宠物">
+    <button class="btn ghost" id="btnHere">搜地图中心</button>
+    <button class="btn primary" id="btnSearch">搜索周边</button>
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel-head">
+    <h2>附近可遛狗的地方</h2>
+    <p id="panelSub">正在加载腾讯地图周边 POI…</p>
+  </div>
+  <div class="list" id="spotList"></div>
+  <div class="panel-foot">
+    <div class="selected-name" id="selName">还没选地点</div>
+    <div class="selected-meta" id="selMeta">点地图上的爪印，或点左侧列表挑一个地方</div>
+    <button class="btn primary go-btn" id="btnGo" disabled>带狗狗去这里遛弯 →</button>
+    <div class="note">「可遛狗」为按公园/绿地点位推荐的候选，具体是否允许携宠请以现场规定为准。<br>底图：腾讯位置服务 GL JS（GCJ-02 合规底图）· 不采集或上传你的实时位置</div>
+  </div>
+</div>
+
+<div class="status" id="status"></div>
+
+<div class="fallback" id="fallback">
+  <h3>地图代理未就绪</h3>
+  <p>此页需要通过 WorkBuddy 预览打开，才能使用内置腾讯地图代理（前端零 key）。如果你要把页面部署到自己的服务器，请先到 <b>腾讯位置服务开放平台 → 控制台 → 应用管理 → 创建应用与 Key</b> 申请自己的 Key，勾选 WebServiceAPI 与域名白名单，再把 Key 填到下方；正式商用需办理商业授权，且 Key 建议走后端代理避免前端泄露。</p>
+  <div class="row"><input id="ownKey" placeholder="粘贴你申请的腾讯地图 Key（可选）"><button class="btn primary" id="btnOwnKey">用自备 Key 加载</button></div>
+</div>
+
+<script>
+const CITIES = {
+  bj: { name: '北京', lat: 39.9458, lng: 116.3970 },
+  sh: { name: '上海', lat: 31.2304, lng: 121.4737 },
+  gz: { name: '广州', lat: 23.1291, lng: 113.2644 },
+  sz: { name: '深圳', lat: 22.5431, lng: 114.0579 },
+  cd: { name: '成都', lat: 30.5728, lng: 104.0668 },
+  hz: { name: '杭州', lat: 30.2741, lng: 120.1551 },
+};
+
+// 仅作为地图服务不可用时的离线示例（GCJ-02 近似坐标，正式以检索结果为准）
+const SAMPLE = {
+  bj: [
+    { title: '朝阳公园', address: '朝阳区朝阳公园南路1号', lat: 39.9458, lng: 116.4795, category: '公园' },
+    { title: '奥林匹克森林公园', address: '朝阳区科荟路33号', lat: 40.0175, lng: 116.3920, category: '公园' },
+    { title: '天坛公园', address: '东城区天坛东里甲1号', lat: 39.8822, lng: 116.4066, category: '公园' },
+    { title: '玉渊潭公园', address: '海淀区西三环中路10号', lat: 39.9158, lng: 116.3221, category: '公园' },
+  ],
+  sh: [
+    { title: '世纪公园', address: '浦东新区锦绣路1001号', lat: 31.2151, lng: 121.5527, category: '公园' },
+    { title: '中山公园', address: '长宁区长宁路780号', lat: 31.2203, lng: 121.4165, category: '公园' },
+    { title: '徐家汇公园', address: '徐汇区肇嘉浜路889号', lat: 31.1936, lng: 121.4397, category: '公园' },
+  ],
+  gz: [
+    { title: '越秀公园', address: '越秀区解放北路988号', lat: 23.1348, lng: 113.2639, category: '公园' },
+    { title: '天河公园', address: '天河区黄埔大道中208号', lat: 23.1307, lng: 113.3618, category: '公园' },
+  ],
+  sz: [
+    { title: '莲花山公园', address: '福田区红荔路6030号', lat: 22.5553, lng: 114.0585, category: '公园' },
+    { title: '深圳湾公园', address: '福田区滨海大道', lat: 22.5186, lng: 113.9565, category: '公园' },
+  ],
+  cd: [
+    { title: '人民公园', address: '青羊区少城路12号', lat: 30.6687, lng: 104.0558, category: '公园' },
+    { title: '浣花溪公园', address: '青羊区浣花南路', lat: 30.6505, lng: 104.0285, category: '公园' },
+  ],
+  hz: [
+    { title: '西湖公园', address: '西湖区龙井路1号', lat: 30.2431, lng: 120.1428, category: '公园' },
+    { title: '太子湾公园', address: '西湖区南山路5-1号', lat: 30.2295, lng: 120.1369, category: '公园' },
+  ],
+};
+
+const $ = id => document.getElementById(id);
+let map = null, markers = null, spots = [], selected = null, search = null;
+let currentCity = 'bj';
+
+function toast(msg, ms = 2600) {
+  const el = $('status');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.style.display = 'none'; }, ms);
+}
+
+function pinSvg(color) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="46" viewBox="0 0 36 46">
+    <path d="M18 2C9.7 2 3 8.7 3 17c0 10.3 15 27 15 27s15-16.7 15-27C33 8.7 26.3 2 18 2z" fill="${color}" stroke="#fff" stroke-width="2.5"/>
+    <circle cx="18" cy="17" r="9" fill="#fff" opacity=".92"/>
+    <circle cx="18" cy="19" r="3.4" fill="${color}"/>
+    <circle cx="13.2" cy="14.6" r="1.8" fill="${color}"/>
+    <circle cx="16.4" cy="12.6" r="1.8" fill="${color}"/>
+    <circle cx="19.8" cy="12.6" r="1.8" fill="${color}"/>
+    <circle cx="22.8" cy="14.6" r="1.8" fill="${color}"/>
+  </svg>`;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+}
+
+function tagsFor(s) {
+  const t = `${s.title} ${s.category || ''}`;
+  const out = [];
+  if (/公园|绿地|花园|园林|植物园/.test(t)) out.push(['公园绿地', 'good']);
+  if (/广场|绿道|步道|滨江|河畔|湖|湿地/.test(t)) out.push(['开阔步道', 'good']);
+  if (/宠物|犬|dog/i.test(t)) out.push(['宠物友好', 'good']);
+  if (/景区|古镇|博物馆|展览|寺庙/.test(t)) out.push(['请确认携宠规定', 'warn']);
+  if (!out.length) out.push(['请确认携宠规定', 'warn']);
+  return out;
+}
+
+function renderList() {
+  const box = $('spotList');
+  box.innerHTML = '';
+  spots.forEach((s, i) => {
+    const card = document.createElement('div');
+    card.className = 'card' + (selected && selected.id === s.id ? ' sel' : '');
+    const dist = s._distance ? (s._distance >= 1000 ? (s._distance / 1000).toFixed(1) + ' km' : Math.round(s._distance) + ' m') : '';
+    const tags = tagsFor(s).map(([txt, cls]) => `<span class="tag ${cls}">${txt}</span>`).join('');
+    card.innerHTML = `<div class="card-top"><div class="card-title">${escapeHtml(s.title)}</div>${dist ? `<div class="card-dist">${dist}</div>` : ''}</div>
+      <div class="card-addr">${escapeHtml(s.address || s.category || '')}</div><div class="card-tags">${tags}</div>`;
+    card.onclick = () => selectSpot(i, true);
+    box.appendChild(card);
+  });
+}
+
+function escapeHtml(x) {
+  return String(x || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function selectSpot(i, pan) {
+  selected = spots[i];
+  if (markers) {
+    markers.setGeometries(spots.map((s, idx) => ({
+      id: String(idx), styleId: idx === i ? 'sel' : 'normal',
+      position: new TMap.LatLng(s.lat, s.lng),
+    })));
+  }
+  if (pan && map) map.easeTo({ center: new TMap.LatLng(selected.lat, selected.lng), zoom: Math.max(map.getZoom(), 14) });
+  $('selName').textContent = '📍 ' + selected.title;
+  $('selMeta').textContent = (selected.address || '') + (selected._distance ? ' · 距中心 ' + Math.round(selected._distance) + ' m' : '');
+  $('btnGo').disabled = false;
+  renderList();
+}
+
+function setSpots(items, sub) {
+  spots = items.map((s, i) => ({ ...s, id: s.id || ('spot-' + i) }));
+  selected = null;
+  $('btnGo').disabled = true;
+  $('selName').textContent = '还没选地点';
+  $('selMeta').textContent = '点地图上的爪印，或点右侧列表挑一个地方';
+  $('panelSub').textContent = sub;
+  if (markers) {
+    markers.setGeometries(spots.map((s, idx) => ({
+      id: String(idx), styleId: 'normal', position: new TMap.LatLng(s.lat, s.lng),
+    })));
+  }
+  renderList();
+}
+
+function useSample(cityKey, reason) {
+  const list = SAMPLE[cityKey] || SAMPLE.bj;
+  setSpots(list, `${CITIES[cityKey].name} · 离线示例点位（${reason}）`);
+  toast('地图检索暂不可用，已显示示例点位');
+}
+
+function doSearch() {
+  const city = CITIES[currentCity];
+  const center = map ? map.getCenter() : new TMap.LatLng(city.lat, city.lng);
+  const kw = ($('kwInput').value || '公园').trim();
+  if (!search || !map) { useSample(currentCity, '地图未就绪'); return; }
+  $('panelSub').textContent = '正在检索「' + kw + '」周边…';
+  search.searchNearby({ keyword: kw, center, radius: 1000, orderby: '_distance', autoExtend: true })
+    .then(result => {
+      if (result.status !== 0 || !result.data || !result.data.length) {
+        useSample(currentCity, '无检索结果');
+        return;
+      }
+      const items = result.data
+        .filter(d => d.location && d.title)
+        .map(d => ({
+          id: d.id, title: d.title, address: d.address, category: d.category,
+          lat: d.location.lat, lng: d.location.lng, _distance: d._distance,
+        }))
+        .sort((a, b) => (/公园|绿地|广场|绿道|宠物/.test(a.title + a.category) ? -1 : 0) - (/公园|绿地|广场|绿道|宠物/.test(b.title + b.category) ? -1 : 0));
+      setSpots(items.slice(0, 14), `${CITIES[currentCity].name} · 腾讯地图实时 POI，共 ${items.length} 处（按相关度与距离）`);
+    })
+    .catch(err => {
+      console.warn('TMap search failed:', err);
+      useSample(currentCity, '检索服务不可用');
+    });
+}
+
+function initMap() {
+  const city = CITIES[currentCity];
+  map = new TMap.Map('map', {
+    center: new TMap.LatLng(city.lat, city.lng),
+    zoom: 13,
+    baseMap: { type: 'vector' },
+  });
+  markers = new TMap.MultiMarker({
+    map,
+    styles: {
+      normal: new TMap.MarkerStyle({ width: 36, height: 46, anchor: { x: 18, y: 44 }, src: pinSvg('#e98b4c') }),
+      sel: new TMap.MarkerStyle({ width: 44, height: 56, anchor: { x: 22, y: 54 }, src: pinSvg('#d9534f') }),
+    },
+    geometries: [],
+  });
+  markers.on('click', evt => {
+    const i = Number(evt.geometry && evt.geometry.id);
+    if (!Number.isNaN(i) && spots[i]) selectSpot(i, false);
+  });
+  search = new TMap.service.Search({ pageSize: 20 });
+  doSearch();
+}
+
+function boot() {
+  // 注意：WorkBuddy 运行时会全局替换占位符，因此不能用占位符字面量做检测；
+  // 用「真实端口 + 真实 secret 形态」判断代理是否已被替换
+  const host = window._TMapSecurityConfig.serviceHost || '';
+  const proxied = /^http:\/\/127\.0\.0\.1:\d+\/_TMapService\/_wbt\/[0-9a-f]+$/i.test(host);
+  if (!proxied || typeof TMap === 'undefined') {
+    $('fallback').style.display = 'block';
+    $('panelSub').textContent = '地图未代理就绪，可先查看离线示例点位';
+    useSample(currentCity, '未通过 WorkBuddy 代理打开');
+    return;
+  }
+  try { initMap(); }
+  catch (e) {
+    console.error(e);
+    $('fallback').style.display = 'block';
+    useSample(currentCity, '地图初始化失败');
+  }
+}
+
+$('btnSearch').onclick = doSearch;
+$('btnHere').onclick = () => { if (map) doSearch(); };
+$('citySel').onchange = e => {
+  currentCity = e.target.value;
+  const c = CITIES[currentCity];
+  if (map) map.easeTo({ center: new TMap.LatLng(c.lat, c.lng), zoom: 13 });
+  doSearch();
+};
+$('kwInput').onkeydown = e => { if (e.key === 'Enter') doSearch(); };
+$('btnGo').onclick = () => {
+  if (!selected) return;
+  try {
+    localStorage.setItem('wangwang_walk_spot', JSON.stringify({
+      title: selected.title, address: selected.address, lat: selected.lat, lng: selected.lng,
+    }));
+  } catch (_) {}
+  const url = './index.html?scene=park&spot=' + encodeURIComponent(selected.title);
+  window.location.href = url;
+};
+$('btnOwnKey').onclick = () => {
+  const k = ($('ownKey').value || '').trim();
+  if (!k) { toast('请先填写你申请的腾讯地图 Key'); return; }
+  const s = document.createElement('script');
+  s.src = 'https://map.qq.com/api/gljs?v=1.exp&libraries=service&key=' + encodeURIComponent(k);
+  s.onload = () => { $('fallback').style.display = 'none'; initMap(); };
+  s.onerror = () => toast('Key 加载失败，请检查 Key 与域名白名单');
+  document.head.appendChild(s);
+};
+
+if (document.readyState === 'complete') boot();
+else window.addEventListener('load', boot);
+</script>
+</body>
+</html>

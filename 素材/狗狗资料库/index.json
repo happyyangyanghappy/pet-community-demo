@@ -1,0 +1,30 @@
+{
+  "name": "狗狗资料库",
+  "purpose": "写实照片级犬种三视图基准，供 Tripo 多视图生成 3D，以及后续生成其他狗狗时作为一致性参考",
+  "standard": {
+    "views": ["front", "side", "back"],
+    "resolution": "2048x2048",
+    "format": "PNG",
+    "background": "纯白无缝背景，无地面阴影与道具",
+    "lighting": "柔光均匀棚拍，三个视角光照模式一致",
+    "consistency": "同一只狗：毛色、里白花纹、耳型、卷尾、项圈、站姿、画面占比一致",
+    "generationMethod": "先生成正面基准照，再以缩小后的正面图为参考派生侧面与背面",
+    "tripoRoute": "Tripo Studio → 3D 工作区 → 多视图（Multi-view）上传 2–4 张；勿用批量图像转 3D"
+  },
+  "entries": [
+    {
+      "id": "shiba-red-001",
+      "breed": "赤柴（日本柴犬）",
+      "coat": "赤橙色 + 里白（脸颊、口吻、胸口、腹部、腿内侧）",
+      "accessory": "红色项圈 + 铜牌",
+      "tail": " tightly curled 卷尾",
+      "source": "AI 生成写实照片级参考图（正面为基准，侧/背由正面派生）",
+      "files": {
+        "front": "shiba-red/shiba_front.png",
+        "side": "shiba-red/shiba_side.png",
+        "back": "shiba-red/shiba_back.png"
+      },
+      "created": "2026-12-25"
+    }
+  ]
+}
