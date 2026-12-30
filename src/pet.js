@@ -265,6 +265,11 @@ export function createPet(opts = {}) {
     earTimer: 2 + Math.random() * 3,
     isNpc: !!opts.isNpc,
     extra: {},
+    caress: { zone: null, energy: 0 },
+    caressZone(zone, strength = 0.6) {
+      this.caress.zone = zone;
+      this.caress.energy = zone ? Math.max(this.caress.energy, Math.min(1, strength)) : 0;
+    },
     setCoat(idx) {
       if (!COATS[idx]) idx = 0;
       this.coatIndex = idx;
@@ -301,6 +306,10 @@ export function createPet(opts = {}) {
       if (this.blinkTimer < 0.14) eyeOpen = 0.12;
       if (this.blinkTimer < 0) this.blinkTimer = 2.4 + Math.random() * 2.8;
       if (a === 'pet') eyeOpen = 0.18;
+      const cr = this.caress;
+      if (cr.energy > 0.005 && (cr.zone === 'chin' || cr.zone === 'head')) {
+        eyeOpen = Math.min(eyeOpen, 0.24 + (1 - cr.energy) * 0.5);
+      }
 
       for (const e of this.eyes) e.scale.y = damp(e.scale.y, eyeOpen, 18, dt);
 
@@ -377,6 +386,30 @@ export function createPet(opts = {}) {
         const s = Math.sin(t * 12) * 0.45;
         legTarget = [s, -s, -s, s];
         tailY = Math.sin(t * 14) * 0.6;
+      }
+
+      if (cr.energy > 0.005) {
+        const e = cr.energy;
+        if (cr.zone === 'back') {
+          bodyRotZ += Math.sin(t * 7) * 0.055 * e;
+          tailY = Math.sin(t * 15) * 0.62 * e + tailY * (1 - e * 0.25);
+          bounceY += Math.sin(t * 4) * 0.012 * e;
+        } else if (cr.zone === 'ear') {
+          earTwitch += Math.sin(t * 22) * 0.26 * e;
+          headZ += Math.sin(t * 6) * 0.16 * e;
+        } else if (cr.zone === 'chin') {
+          headX -= 0.24 * e;
+          this.tongue.visible = true;
+        } else if (cr.zone === 'head') {
+          headZ += Math.sin(t * 8) * 0.10 * e;
+          tailY += Math.sin(t * 14) * 0.30 * e;
+        } else if (cr.zone === 'paw') {
+          legTarget[0] -= 0.95 * e;
+          headZ += Math.sin(t * 5) * 0.08 * e;
+        }
+        cr.energy = Math.max(0, cr.energy - dt * 0.72);
+      } else {
+        cr.zone = null;
       }
 
       const k = 12;

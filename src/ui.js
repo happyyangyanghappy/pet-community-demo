@@ -130,6 +130,13 @@ export function initUI(game) {
     $('btnSound').textContent = on ? '音效 开' : '音效 关';
     if (on) sfx.click();
   };
+  const syncDayNight = () => { $('btnDayNight').textContent = game.isNight() ? '☾ 夜晚' : '☀ 白天'; };
+  $('btnDayNight').onclick = () => {
+    sfx.click();
+    game.toggleDayNight();
+    syncDayNight();
+  };
+  syncDayNight();
 
   $('btnQuickPet').onclick = () => { sfx.click(); game.doAction('pet'); };
   $('btnQuickSit').onclick = () => { sfx.click(); game.doAction('sit'); };

@@ -71,6 +71,16 @@ body.mode-place #scene { cursor: crosshair; }
 .report-row i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; border: 1px solid var(--line); }
 .report-note { font-size: 10.5px; color: var(--muted); line-height: 1.6; margin-top: 8px; }
 .loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #d3ecf9; color: var(--ink); font-size: 14px; font-weight: 600; z-index: 40; }
+/* 分区连续顺毛光标 */
+body.caressing #scene { cursor: grabbing; }
+#caressCursor { position: fixed; z-index: 60; pointer-events: none; display: none; transform: translate(14px, -32px);
+  align-items: center; gap: 6px; background: rgba(255,250,242,.96); border: 1.5px solid var(--coral);
+  border-radius: 20px; padding: 5px 10px 5px 8px; box-shadow: 0 4px 14px rgba(90,66,40,.18);
+  font-size: 11px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+#caressCursor.show { display: inline-flex; }
+#caressCursor .cc-icon { color: var(--coral); font-size: 13px; }
+#caressCursor .cc-bar { width: 28px; height: 4px; background: #f0e2d4; border-radius: 3px; overflow: hidden; display: inline-block; }
+#caressCursor .cc-bar b { display: block; height: 100%; background: linear-gradient(90deg, #f6b76c, var(--coral)); transition: width .16s; }
 @media (max-width: 760px) {
   .hint { display: none; }
   .hud-stats { bottom: 140px; width: 190px; }

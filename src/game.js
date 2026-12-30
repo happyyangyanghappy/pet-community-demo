@@ -9,44 +9,31 @@ import { FX } from './fx.js';
 import { sfx } from './audio.js';
 import { loadSave, scheduleSave, writeSave } from './save.js';
 import { initUI, showActionRing, showPhotoReport, toast, updateHUD } from './ui.js';
+import { createLighting } from './lighting.js';
+import { createRenderBudget } from './render-budget.js';
+import { createCaress } from './caress.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('scene');
 
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight, false);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xd3ecf9);
-scene.fog = new THREE.Fog(0xd3ecf9, 34, 72);
+scene.fog = new THREE.Fog(0xd3ecf9, 46, 96);
 
-const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 140);
-camera.position.set(7.6, 6.8, 9.6);
+const camera = new THREE.PerspectiveCamera(34, innerWidth / innerHeight, 0.08, 180);
+camera.position.set(10.3, 9.1, 13.1);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.target.set(0, 1.1, 0);
-controls.minDistance = 4.5;
-controls.maxDistance = 30;
+controls.minDistance = 6;
+controls.maxDistance = 44;
 controls.maxPolarAngle = Math.PI * 0.475;
 
-scene.add(new THREE.HemisphereLight(0xfff9ee, 0xa7cfa0, 1.05));
-const sun = new THREE.DirectionalLight(0xfff1d6, 1.35);
-sun.position.set(11, 19, 10);
-sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
-sun.shadow.camera.left = -26; sun.shadow.camera.right = 26;
-sun.shadow.camera.top = 26; sun.shadow.camera.bottom = -26;
-sun.shadow.camera.near = 1; sun.shadow.camera.far = 60;
-sun.shadow.bias = -0.0006;
-scene.add(sun);
-const fill = new THREE.DirectionalLight(0xd9ebff, 0.32);
-fill.position.set(-9, 7, -11);
-scene.add(fill);
+const lighting = createLighting(renderer, scene);
+const budget = createRenderBudget(renderer);
 
 const world = buildWorld(scene);
 const fx = new FX(scene);
@@ -93,12 +80,15 @@ let camAnim = null;
 let pickables = [];
 let placing = null;
 let decayTimer = 0;
+let isCaressing = false;
 
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const _hand = new THREE.Vector3();
 const _collar = new THREE.Vector3();
 const _tmpV = new THREE.Vector3();
+const _lookPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.95);
+let dogSpeed = 0;
 let down = { x: 0, y: 0 };
 
 function saveData() {
@@ -129,6 +119,7 @@ function isBusy() {
 
 // 切场景/切模型前必须结束当前动作，否则回调会随旧宠物对象一起丢失，道具也会残留
 function cancelActiveAction() {
+  caress?.cancel();
   const wasActive = isBusy();
   pendingCommand = null;
   placing = null;
@@ -189,7 +180,7 @@ export function setScene(name) {
     dogTarget.set(0, 0, 0.6);
     dog.root.rotation.y = 0;
     camAnim = {
-      t: 0, fromPos: camera.position.clone(), toPos: new THREE.Vector3(7.6, 6.8, 9.6),
+      t: 0, fromPos: camera.position.clone(), toPos: new THREE.Vector3(10.3, 9.1, 13.1),
       fromTgt: controls.target.clone(), toTgt: new THREE.Vector3(0, 1.1, 0),
     };
     toast('回到小屋，点狗狗打开动作菜单');
@@ -199,7 +190,7 @@ export function setScene(name) {
     world.owner.position.set(0, 0, 6.8);
     ownerTarget.copy(world.owner.position);
     camAnim = {
-      t: 0, fromPos: camera.position.clone(), toPos: new THREE.Vector3(11.5, 10.5, 15.5),
+      t: 0, fromPos: camera.position.clone(), toPos: new THREE.Vector3(15.6, 14.2, 21.0),
       fromTgt: controls.target.clone(), toTgt: new THREE.Vector3(0, 1.0, -1.0),
     };
     toast('出门遛狗！点地面带路，点设施或邻居小狗互动');
@@ -332,6 +323,20 @@ function pickAt(event) {
   return null;
 }
 
+const caress = createCaress({
+  canvas, camera, controls,
+  getDog: () => dog,
+  getState: () => state,
+  isBusy,
+  pickAt,
+  fx, sfx,
+  onReward: (zone, count) => {
+    setStats({ affection: 1, mood: 1, coins: count % 4 === 0 ? 1 : 0 });
+    if (count % 3 === 0) sfx.reward();
+  },
+  onTap: (e) => showActionRing(e.clientX, e.clientY),
+});
+
 canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
 canvas.addEventListener('pointerup', e => {
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
@@ -355,10 +360,7 @@ canvas.addEventListener('pointerup', e => {
     return;
   }
 
-  if (p.type === 'dog') {
-    showActionRing(e.clientX, e.clientY);
-    return;
-  }
+  if (p.type === 'dog') return; // 单击由 caress.onTap 弹动作环，按住拖动进入连续顺毛
   if (p.type === 'npc' && state.scene === 'park') { greetNPC(p.index); return; }
   if (p.type === 'facility' && state.scene === 'park') { commandFacility(p.id); return; }
   if (p.type === 'owner' && state.scene === 'park') {
@@ -421,6 +423,18 @@ export function startPlacing(id) {
 
 export function getPetMode() {
   return petMode;
+}
+
+export function isNight() {
+  return lighting.isNight;
+}
+
+export function toggleDayNight() {
+  const next = lighting.isNight ? 0 : 1;
+  lighting.setNight(next);
+  budget.invalidate();
+  toast(next ? '夜色降临，灯光柔和下来' : '天亮了，阳光洒进小屋');
+  return next;
 }
 
 export async function setPetModel(mode) {
@@ -646,11 +660,21 @@ canvas.addEventListener('webglcontextrestored', () => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) clock.getDelta(); });
 
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  budget.applyPixelRatio();
+  budget.invalidate();
+});
+
 function tick() {
   requestAnimationFrame(tick);
   if (contextLost) return;
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const raw = clock.getDelta();
+  const dt = Math.min(raw, 0.05);
   const t = clock.elapsedTime;
+  if (budget.sample(raw * 1000)) budget.applyPixelRatio();
+  lighting.update(dt);
 
   if (camAnim) {
     camAnim.t = Math.min(1, camAnim.t + dt * 1.6);
@@ -669,8 +693,20 @@ function tick() {
     updateHUD(state);
   }
 
+  const prevX = dog.root.position.x, prevZ = dog.root.position.z;
   updateOwner(dt, t);
   updateDog(dt, t);
+  dogSpeed = Math.hypot(dog.root.position.x - prevX, dog.root.position.z - prevZ) / Math.max(dt, 0.001);
+  if (petMode === 'real' && glbPet) {
+    glbPet.setMoveSpeed(dogSpeed);
+    let look = null;
+    if (dog.action === 'ball' && world.ball.visible) look = world.ball.position;
+    else if (caress.active) {
+      raycaster.setFromCamera(pointer, camera);
+      look = raycaster.ray.intersectPlane(_lookPlane, _tmpV);
+    } else if (state.scene === 'park') look = world.owner.position;
+    glbPet.setLookTarget(look);
+  }
   dog.update(dt, t, fx);
   for (const n of npcs) n.update(dt, t, null);
   world.animate(t, dog.action);
@@ -681,6 +717,9 @@ function tick() {
   fx.updateLeash(_hand, _collar, state.scene === 'park');
   fx.update(dt, camera);
   controls.update();
+  isCaressing = caress.active;
+  const active = !!camAnim || dog.action !== 'idle' || pendingCommand !== null || isCaressing;
+  budget.requestShadow(performance.now(), active);
   renderer.render(scene, camera);
 }
 
@@ -714,9 +753,11 @@ async function boot() {
       toast('写实模型加载失败，已自动切回卡通形象');
     }
   }
+  if (params.get('time') === 'night') lighting.setNight(1, true);
   initUI({
     state, setScene, doAction, setCoat, setCollar, setEarStyle, setName,
     startPlacing, resetSave, analyzePhoto, setPetModel, getPetMode,
+    toggleDayNight, isNight,
   });
   setScene(params.get('scene') === 'park' ? 'park' : 'home');
   updateHUD(state);
@@ -729,10 +770,26 @@ async function boot() {
       };
       return {
         petMode, action: dog.action, busy: isBusy(), pending: !!pendingCommand,
+        night: lighting.isNight, exposure: renderer.toneMappingExposure,
+        pixelRatio: budget.pixelRatio, budgetLevel: budget.level,
+        caressing: caress.active, caressZone: caress.zone, caressStrokes: caress.strokes,
+        realFurBundles: glbPet ? glbPet.furMeshes.length : 0,
+        realFurInstances: glbPet ? glbPet.furMeshes.reduce((a, m) => a + m.count, 0) : 0,
+        realMorphTargets: glbPet ? Object.keys(glbPet.morphIndex) : [],
+        realMorphInfluences: glbPet ? glbPet.getMorphInfluences() : [],
         cartoonEars: cartoonDog.ears.map(e => e.rotation.z),
         ballVisible: world.ball.visible, kibbleVisible: world.kibble.visible,
         ownerScreen: project(world.owner.position, 1),
         dogScreen: project(dog.root.position, 0.8),
+        projectLocal: (x, y, z) => {
+          const v = dog.root.localToWorld(new THREE.Vector3(x, y, z)).project(camera);
+          return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
+        },
+        hitTest: (cx, cy) => {
+          const r = canvas.getBoundingClientRect();
+          const h = pickAt({ clientX: cx, clientY: cy, rect: r });
+          return h ? { pick: h.pick, local: dog.root.worldToLocal(h.point.clone()).toArray() } : null;
+        },
       };
     },
   };

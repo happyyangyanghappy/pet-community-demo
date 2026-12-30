@@ -295,15 +295,16 @@ make_action('drink', list(range(0, 25, 2)), bow_fn(0.85))
 # sit：后腿折起、骨盆下压（游戏刚体层负责整体下沉，这里做腿部折叠）
 def sit_fn(t, f):
     k = math.sin(t / 2.0 * math.pi)
-    add_rot('spine', y=-k * 0.06)
-    add_rot('chest', y=k * 0.06)
-    # 后腿向前折起、小腿回折，前腿保持直立（游戏刚体层负责整体下蹲）
-    add_rot('blUpper', y=-k * 0.55)
-    add_rot('brUpper', y=-k * 0.55)
-    add_rot('blLower', y=k * 0.55)
-    add_rot('brLower', y=k * 0.55)
-    add_rot('flUpper', y=k * 0.06)
-    add_rot('frUpper', y=k * 0.06)
+    add_rot('spine', y=-k * 0.14)
+    add_rot('chest', y=k * 0.12)
+    add_rot('head', y=-k * 0.06)
+    # 后腿明显向前折起、小腿回折，前腿保持直立（游戏刚体层配合骨盆下沉）
+    add_rot('blUpper', y=k * 0.75)
+    add_rot('brUpper', y=k * 0.75)
+    add_rot('blLower', y=-k * 1.35)
+    add_rot('brLower', y=-k * 1.35)
+    add_rot('flUpper', y=k * 0.04)
+    add_rot('frUpper', y=k * 0.04)
     add_rot('tail1', z=math.sin(t * 5) * 0.22)
 
 make_action('sit', list(range(0, 25, 2)), sit_fn)
