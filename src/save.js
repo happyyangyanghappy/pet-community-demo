@@ -32,12 +32,34 @@ export function normalizeSave(data) {
       if (typeof k === 'string' && k.length <= 24 && Number.isFinite(n) && n > 0) friends[k] = Math.floor(Math.min(9999, n));
     }
   }
+  // 相框自定义位置：只保留未知字段以外的有限坐标，具体墙面范围由 frames.js 再夹紧
+  const framePositions = {};
+  if (data.framePositions && typeof data.framePositions === 'object' && !Array.isArray(data.framePositions)) {
+    let count = 0;
+    for (const [k, v] of Object.entries(data.framePositions)) {
+      if (++count > 20) break;
+      if (typeof k !== 'string' || k.length > 24 || !v || typeof v !== 'object') continue;
+      const x = Number(v.x), y = Number(v.y);
+      if (Number.isFinite(x) && Number.isFinite(y)) framePositions[k] = { x: clamp(x, -7, 7), y: clamp(y, -1, 5) };
+    }
+  }
+  // 相框自定义尺寸倍率：仅保留有限数字，具体上下限由 frames.js 按墙面安全区再夹紧
+  const frameSizes = {};
+  if (data.frameSizes && typeof data.frameSizes === 'object' && !Array.isArray(data.frameSizes)) {
+    let count = 0;
+    for (const [k, v] of Object.entries(data.frameSizes)) {
+      if (++count > 20) break;
+      if (typeof k !== 'string' || k.length > 24) continue;
+      const n = Number(v);
+      if (Number.isFinite(n)) frameSizes[k] = clamp(n, 0.4, 1.8);
+    }
+  }
   return {
     name: typeof data.name === 'string' && data.name.trim() ? data.name.trim().slice(0, 10) : '豆包',
     coat: intIndex(data.coat, COATS.length),
     collar: intIndex(data.collar, COLLARS.length),
     earStyle: data.earStyle === 'perky' || data.earStyle === 'floppy' ? data.earStyle : 'perky',
-    petModel: data.petModel === 'real' ? 'real' : 'cartoon',
+    petModel: ['real', 'mint', 'golden'].includes(data.petModel) ? data.petModel : 'cartoon',
     stats: {
       affection: num(st.affection, RULES.initial.affection, 0, 200),
       fullness: num(st.fullness, RULES.initial.fullness, 0, 100),
@@ -47,6 +69,8 @@ export function normalizeSave(data) {
     },
     placed,
     friends,
+    framePositions,
+    frameSizes,
     savedAt: num(data.savedAt, Date.now(), 0, Date.now() + 86400000),
   };
 }

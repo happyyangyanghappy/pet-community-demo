@@ -80,6 +80,81 @@ export function showActionRing(clientX, clientY) {
   ringTimer = setTimeout(() => ring.classList.remove('open'), 6000);
 }
 
+let frameSelected = null;
+
+// 相框面板里的尺寸滑块与尺寸文字：范围随相框变化（后墙大框受窗门间距限制）
+function syncFrameSizeUI(f) {
+  if (!f || !gameRef) return;
+  const range = gameRef.getFrameRange ? gameRef.getFrameRange(f.id) : null;
+  const slider = $('frameSizeRange');
+  if (slider && range) {
+    slider.min = Math.round(range.min * 100);
+    slider.max = Math.round(range.max * 100);
+    slider.value = Math.round(f.k * 100);
+    slider.disabled = false;
+  }
+  const text = $('frameSizeText');
+  if (text) text.textContent = Math.round(f.k * 100) + '% · 相框 ' + f.w.toFixed(2) + 'm × ' + f.h.toFixed(2) + 'm';
+}
+
+function renderFramePanel() {
+  if (!gameRef) return;
+  const frames = gameRef.getFrameList();
+  const photos = gameRef.getWallPhotos();
+  if (!frameSelected || !frames.some(f => f.id === frameSelected)) frameSelected = frames[0]?.id || null;
+  const chips = $('frameChips');
+  chips.innerHTML = '';
+  for (const f of frames) {
+    const filled = !!photos[f.id];
+    const b = document.createElement('button');
+    b.className = 'chip frame-chip' + (f.span > 1 ? ' span2' : '') + (f.id === frameSelected ? ' sel' : '') + (filled ? ' filled' : '');
+    b.textContent = f.label;
+    b.title = filled ? f.label + '（已有照片）' : f.label + '（空白相框）';
+    b.onclick = () => { sfx.click(); frameSelected = f.id; renderFramePanel(); };
+    chips.appendChild(b);
+  }
+  const f = frames.find(x => x.id === frameSelected);
+  if (!f) return;
+  const photo = photos[f.id];
+  $('frameTitle').textContent = f.label + (photo ? ' · 已装照片' : ' · 空白相框');
+  const preview = $('framePreview');
+  preview.innerHTML = '';
+  const box = document.createElement('div');
+  box.className = 'frame-preview-box' + (photo ? '' : ' empty');
+  const maxW = 200, maxH = 124;
+  let w = maxW, h = w / f.aspect;
+  if (h > maxH) { h = maxH; w = h * f.aspect; }
+  box.style.width = Math.round(w) + 'px';
+  box.style.height = Math.round(h) + 'px';
+  if (photo && photo.startsWith('data:image/')) {
+    const img = document.createElement('img');
+    img.src = photo;
+    img.alt = f.label;
+    box.appendChild(img);
+  } else {
+    const span = document.createElement('span');
+    span.textContent = '点击下方按钮上传照片';
+    box.appendChild(span);
+  }
+  preview.appendChild(box);
+  $('btnFrameUpload').textContent = photo ? '更换照片' : '上传照片';
+  $('btnFrameClear').disabled = !photo;
+  syncFrameSizeUI(f);
+}
+
+export function openFramePanel(id) {
+  if (!gameRef) return;
+  const frames = gameRef.getFrameList();
+  const photos = gameRef.getWallPhotos();
+  if (id && frames.some(f => f.id === id)) frameSelected = id;
+  else if (!frameSelected || !frames.some(f => f.id === frameSelected)) {
+    frameSelected = (frames.find(f => !photos[f.id]) || frames[0])?.id || null;
+  }
+  closeAllPanels();
+  $('framePanel').classList.add('open');
+  renderFramePanel();
+}
+
 export function showPhotoReport(report) {
   const box = $('photoReport');
   box.innerHTML = `
@@ -148,13 +223,21 @@ export function initUI(game) {
   $('btnPhoto').onclick = () => { sfx.click(); togglePanel('photoPanel'); };
   $('btnReset').onclick = () => { sfx.click(); game.resetSave(); };
 
+  const NEXT_MODEL = { cartoon: 'mint', mint: 'real', real: 'golden', golden: 'cartoon' };
+  const MODEL_BUTTON = { cartoon: '写实模型', mint: '换 Tripo 柴犬', real: '换金毛', golden: '切回卡通' };
   function syncModelUI(mode) {
     $('btnModelCartoon').classList.toggle('sel', mode === 'cartoon');
+    $('btnModelMint').classList.toggle('sel', mode === 'mint');
     $('btnModelReal').classList.toggle('sel', mode === 'real');
-    $('btnModel').textContent = mode === 'real' ? '切回卡通' : '写实模型';
-    $('modelNote').textContent = mode === 'real'
-      ? '写实柴犬（Blender 20 骨绑骨 + 10 组关节动画）。换毛色/耳型仅对卡通模型生效。'
-      : '卡通参数化模型：可换毛色/耳型/项圈，带完整关节动画。';
+    $('btnModelGolden').classList.toggle('sel', mode === 'golden');
+    $('btnModel').textContent = MODEL_BUTTON[mode] || '写实模型';
+    $('modelNote').textContent = mode === 'mint'
+      ? 'Mint.gg CC0 写实柴犬（19k 面 / 20 骨 / 10 组动画 / 1K PBR 三贴图：diffuse + ORM + normal）。换毛色/耳型仅对卡通模型生效。'
+      : mode === 'real'
+        ? 'Tripo 写实柴犬（20 骨 + 10 组动画 + 软体形变与 2200 束实例绒毛）。换毛色/耳型仅对卡通模型生效。'
+        : mode === 'golden'
+          ? 'Grab3D CC0 写实金毛（30k 面 / 46 骨 / 5 组动画，高模烘焙法线毛发）。换毛色/耳型仅对卡通模型生效。'
+          : '卡通参数化模型：可换毛色/耳型/项圈，带完整关节动画。';
   }
   syncModelUI(game.getPetMode());
   window.addEventListener('petmodelchange', (e) => syncModelUI(e.detail));
@@ -165,13 +248,53 @@ export function initUI(game) {
       toast(r.note);
       syncModelUI(r.mode);
     } catch (err) {
-      toast('写实模型加载失败：' + (err?.message || err));
+      toast('模型加载失败：' + (err?.message || err));
     }
   }
-  $('btnModel').onclick = () => { sfx.click(); applyModel(game.getPetMode() === 'real' ? 'cartoon' : 'real'); };
+  $('btnModel').onclick = () => { sfx.click(); applyModel(NEXT_MODEL[game.getPetMode()] || 'real'); };
   $('btnModelCartoon').onclick = () => { sfx.click(); applyModel('cartoon'); };
+  $('btnModelMint').onclick = () => { sfx.click(); applyModel('mint'); };
   $('btnModelReal').onclick = () => { sfx.click(); applyModel('real'); };
+  $('btnModelGolden').onclick = () => { sfx.click(); applyModel('golden'); };
   $('btnPhotoUpload').onclick = () => $('photoInput').click();
+  // 墙上相框：面板选框、上传、移除照片；自由拖动调整位置
+  $('btnWallFrames').onclick = () => { sfx.click(); openFramePanel(); };
+  const syncFrameMove = (on) => {
+    $('frameMoveBar').classList.toggle('show', !!on);
+    const b = $('btnMoveFrames');
+    b.textContent = on ? '退出相框调整' : '拖动调整相框位置';
+    b.classList.toggle('on', !!on);
+    if (on) for (const el of document.querySelectorAll('.panel')) el.classList.remove('open');
+  };
+  window.addEventListener('framemovechange', (e) => syncFrameMove(e.detail));
+  $('btnMoveFrames').onclick = () => { sfx.click(); game.setFrameMove(); };
+  $('btnFrameMoveDone').onclick = () => { sfx.click(); game.setFrameMove(false); };
+  $('btnResetFrames').onclick = () => { sfx.click(); game.resetFramePositions(); };
+  $('frameSizeRange').oninput = (e) => {
+    if (!frameSelected || !game.setFrameSize) return;
+    const r = game.setFrameSize(frameSelected, Number(e.target.value) / 100);
+    if (!r) return;
+    const pct = Math.round(r.k * 100);
+    e.target.value = pct;
+    $('frameSizeText').textContent = pct + '% · 相框 ' + r.w.toFixed(2) + 'm × ' + r.h.toFixed(2) + 'm';
+  };
+  $('btnFrameSizeReset').onclick = () => {
+    sfx.click();
+    if (!frameSelected || !game.setFrameSize) return;
+    game.setFrameSize(frameSelected, 1);
+    renderFramePanel();
+  };
+  $('btnFrameUpload').onclick = () => { sfx.click(); if (frameSelected) $('frameInput').click(); };
+  $('btnFrameClear').onclick = () => { if (frameSelected) game.clearFramePhoto(frameSelected); };
+  $('frameInput').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file || !frameSelected) return;
+    await game.uploadFramePhoto(frameSelected, file);
+  };
+  window.addEventListener('wallphotoschange', () => {
+    if ($('framePanel').classList.contains('open')) renderFramePanel();
+  });
   document.addEventListener('pointerdown', (e) => {
     if (!e.target.closest('.panel') && !e.target.closest('#actionRing') && !e.target.closest('.actions')) {
       for (const el of document.querySelectorAll('.panel')) el.classList.remove('open');

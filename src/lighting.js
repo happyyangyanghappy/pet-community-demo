@@ -26,6 +26,7 @@ export function createLighting(renderer, scene) {
   const coarse = matchMedia('(pointer: coarse)').matches;
   sun.shadow.mapSize.setScalar(coarse ? 512 : 1024);
   Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 62 });
+  sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.0006;
   sun.shadow.normalBias = 0.018;
   sun.shadow.radius = coarse ? 5 : 12;
@@ -48,14 +49,20 @@ export function createLighting(renderer, scene) {
   const fog = new THREE.Color();
   let night = 0;
   let targetNight = 0;
+  // 小屋用窗外斜射光作主光（world.js 里的 windowSun），压低全局光让明暗更有层次；广场保持原参数
+  let mode = 'home';
+  const BASE = {
+    home: { hemi: 0.68, sun: 0.88, rim: 0.42, exposure: 1.1, env: 0.62 },
+    park: { hemi: 0.78, sun: 1.55, rim: 0.62, exposure: 1.06, env: 0.46 },
+  };
 
   function applyEnvIntensity(n) {
-    const k = 0.46 * (1 - 0.64 * n);
+    const k = BASE[mode].env * (1 - 0.64 * n);
     scene.traverse((o) => {
       if (!o.isMesh || !o.material) return;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
-        if (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) {
+        if ((m.isMeshStandardMaterial || m.isMeshPhysicalMaterial) && !m.userData.keepEnvIntensity) {
           m.envMapIntensity = k;
         }
       }
@@ -70,19 +77,27 @@ export function createLighting(renderer, scene) {
     }
   }
 
+  function setMode(m) {
+    mode = m === 'park' ? 'park' : 'home';
+    // 小屋由窗外斜射的 windowSun 负责投影，全局 sun 退为无阴影补光，避免多一次阴影渲染
+    sun.castShadow = mode !== 'home';
+    applyLighting();
+  }
+
   function applyLighting() {
     const n = night;
+    const b = BASE[mode];
     bg.lerpColors(col.dayBg, col.nightBg, n);
     fog.lerpColors(col.dayFog, col.nightFog, n);
     scene.background = bg;
     if (scene.fog) scene.fog.color.copy(fog);
     hemi.color.lerpColors(col.hemiDay, col.hemiNight, n);
-    hemi.intensity = 0.78 - 0.34 * n;
+    hemi.intensity = b.hemi - 0.28 * n;
     sun.color.lerpColors(col.sunDay, col.sunNight, n);
-    sun.intensity = 1.55 - 0.72 * n;
+    sun.intensity = b.sun - 0.42 * n;
     rim.color.lerpColors(col.rimDay, col.rimNight, n);
-    rim.intensity = 0.62 + 0.42 * n;
-    renderer.toneMappingExposure = 1.06 - 0.26 * n;
+    rim.intensity = b.rim + 0.36 * n;
+    renderer.toneMappingExposure = b.exposure - 0.1 * n;
     applyEnvIntensity(n);
   }
 
@@ -96,7 +111,7 @@ export function createLighting(renderer, scene) {
   applyLighting();
   return {
     sun, hemi, rim, env,
-    setNight, update,
+    setNight, setMode, update,
     get night() { return night; },
     get isNight() { return targetNight > 0.5; },
   };

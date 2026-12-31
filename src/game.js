@@ -3,15 +3,17 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { COATS, RULES } from './config.js';
 import { clamp, damp, hexToRgb, rgbDist } from './utils.js';
 import { createPet } from './pet.js';
-import { loadGlbPet } from './glbpet.js';
+import { loadGlbPet, MODEL_FILES } from './glbpet.js';
 import { buildWorld, createPlaceable } from './world.js';
 import { FX } from './fx.js';
 import { sfx } from './audio.js';
 import { loadSave, scheduleSave, writeSave } from './save.js';
-import { initUI, showActionRing, showPhotoReport, toast, updateHUD } from './ui.js';
+import { initUI, openFramePanel, showActionRing, showPhotoReport, toast, updateHUD } from './ui.js';
+import { fileToWallPhoto, loadWallPhotos, saveWallPhotos } from './wallphotos.js';
 import { createLighting } from './lighting.js';
 import { createRenderBudget } from './render-budget.js';
 import { createCaress } from './caress.js';
+import { FRAME_WALL_PLANE } from './frames.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('scene');
@@ -44,7 +46,7 @@ const state = {
   coat: saved?.coat ?? 0,
   collar: saved?.collar ?? 0,
   earStyle: saved?.earStyle ?? 'perky',
-  petModel: saved?.petModel === 'real' ? 'real' : 'cartoon',
+  petModel: ['real', 'mint', 'golden'].includes(saved?.petModel) ? saved.petModel : 'cartoon',
   scene: 'home',
   affection: saved?.stats?.affection ?? RULES.initial.affection,
   fullness: saved?.stats?.fullness ?? RULES.initial.fullness,
@@ -53,11 +55,31 @@ const state = {
   social: saved?.stats?.social ?? 0,
   placed: saved?.placed ?? [],
   friends: saved?.friends ?? {},
+  framePositions: saved?.framePositions ?? {},
+  frameSizes: saved?.frameSizes ?? {},
+  photos: loadWallPhotos(),
 };
+
+// 恢复用户调整过的相框尺寸与位置（越界数值会由 frames.js 夹紧到墙面安全范围内）
+world.photoFrames.applySizes(state.frameSizes);
+world.photoFrames.applyPositions(state.framePositions);
+
+// 恢复墙上相框里已保存的照片（无效或损坏的条目自动清理）
+for (const [id, dataUrl] of Object.entries(state.photos)) {
+  world.photoFrames.loadPhotoDataUrl(id, dataUrl).then((ok) => {
+    if (!ok) {
+      delete state.photos[id];
+      saveWallPhotos(state.photos);
+      window.dispatchEvent(new CustomEvent('wallphotoschange'));
+    }
+  });
+}
 
 const cartoonDog = createPet({ coatIndex: state.coat, collarIndex: state.collar, earStyle: state.earStyle, name: state.name });
 let dog = cartoonDog;
 let glbPet = null;
+let glbKey = '';
+let glbStats = null;
 let petMode = 'cartoon';
 dog.root.position.set(0, 0, 0.6);
 dog.root.userData.pick = { type: 'dog' };
@@ -90,12 +112,23 @@ const _tmpV = new THREE.Vector3();
 const _lookPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.95);
 let dogSpeed = 0;
 let down = { x: 0, y: 0 };
+let hoverFrame = null;
+let movingFrames = false;
+let frameDrag = null;
+let scaleDrag = null;
+const _framePlaneLeft = new THREE.Plane(new THREE.Vector3(1, 0, 0), -FRAME_WALL_PLANE.left);
+const _framePlaneBack = new THREE.Plane(new THREE.Vector3(0, 0, 1), -FRAME_WALL_PLANE.back);
+const _frameHit = new THREE.Vector3();
+const _handleV = new THREE.Vector3();
+const frameHandles = new Map();
 
 function saveData() {
   return {
     name: state.name, coat: state.coat, collar: state.collar, earStyle: state.earStyle, petModel: petMode,
     stats: { affection: state.affection, fullness: state.fullness, mood: state.mood, coins: state.coins, social: state.social },
     placed: state.placed, friends: state.friends,
+    framePositions: world.photoFrames.getPositions(),
+    frameSizes: world.photoFrames.getSizes(),
   };
 }
 
@@ -120,6 +153,9 @@ function isBusy() {
 // 切场景/切模型前必须结束当前动作，否则回调会随旧宠物对象一起丢失，道具也会残留
 function cancelActiveAction() {
   caress?.cancel();
+  if (frameDrag) endFrameDrag();
+  if (scaleDrag) endScaleDrag();
+  if (movingFrames) applyFrameMove(false, true);
   const wasActive = isBusy();
   pendingCommand = null;
   placing = null;
@@ -160,13 +196,23 @@ function moveTowards(pos, target, speed, dt) {
 
 function rebuildPickables() {
   pickables = state.scene === 'home'
-    ? [dog.root, world.homeGround]
+    ? [dog.root, world.homeGround, world.photoFrames.group]
     : [dog.root, world.parkGround, world.owner, ...Object.values(world.facilities).map(f => f.group), ...npcs.map(n => n.root)];
+}
+
+function clearFrameHover() {
+  if (hoverFrame) {
+    hoverFrame = null;
+    world.photoFrames.setHover(null);
+  }
+  if (!placing && !frameDrag) canvas.style.cursor = '';
 }
 
 export function setScene(name) {
   cancelActiveAction();
+  clearFrameHover();
   state.scene = name;
+  lighting.setMode(name);
   world.homeGroup.visible = name === 'home';
   world.parkGroup.visible = name === 'park';
   world.owner.visible = name === 'park';
@@ -337,8 +383,212 @@ const caress = createCaress({
   onTap: (e) => showActionRing(e.clientX, e.clientY),
 });
 
-canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; });
+// —— 相框自由拖动：把鼠标射线投影到相框所在墙面，换算成墙面坐标后夹紧并移动 ——
+function wallHit(event, wall) {
+  const rect = canvas.getBoundingClientRect();
+  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const plane = wall === 'left' ? _framePlaneLeft : _framePlaneBack;
+  if (!raycaster.ray.intersectPlane(plane, _frameHit)) return null;
+  return { x: wall === 'left' ? _frameHit.z : _frameHit.x, y: _frameHit.y };
+}
+
+function startFrameDrag(event, id) {
+  const frame = world.photoFrames.getFrame(id);
+  const cur = world.photoFrames.getPos(id);
+  const hit = frame ? wallHit(event, frame.wall) : null;
+  if (!frame || !cur || !hit) return false;
+  camAnim = null;
+  frameDrag = {
+    id, wall: frame.wall,
+    offX: cur.x - hit.x, offY: cur.y - hit.y,
+    pointerId: event.pointerId, moved: false,
+  };
+  controls.enabled = false;
+  document.body.classList.add('dragging-frame');
+  canvas.style.cursor = 'grabbing';
+  hoverFrame = id;
+  world.photoFrames.setHover(id);
+  try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('open'));
+  return true;
+}
+
+function moveFrameDrag(event) {
+  if (!frameDrag || event.pointerId !== frameDrag.pointerId) return;
+  const hit = wallHit(event, frameDrag.wall);
+  if (!hit) return;
+  world.photoFrames.setPos(frameDrag.id, hit.x + frameDrag.offX, hit.y + frameDrag.offY);
+  frameDrag.moved = true;
+}
+
+function endFrameDrag(event) {
+  if (!frameDrag) return;
+  const drag = frameDrag;
+  frameDrag = null;
+  controls.enabled = true;
+  document.body.classList.remove('dragging-frame');
+  try {
+    if (drag.pointerId !== undefined && canvas.hasPointerCapture?.(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
+  } catch (_) {}
+  if (drag.moved) {
+    state.framePositions = world.photoFrames.getPositions();
+    persist();
+    toast('相框位置已保存，可继续拖动或点「完成」退出');
+  }
+  if (movingFrames) {
+    const id = event ? frameAt(event) : null;
+    hoverFrame = id;
+    world.photoFrames.setHover(id);
+    canvas.style.cursor = id ? 'grab' : '';
+  } else {
+    clearFrameHover();
+  }
+}
+
+// —— 相框尺寸：调整模式下每只相框右下角有一个圆形手柄，拖动即可等比缩放（保持 16:9 / 9:16） ——
+function buildFrameHandles() {
+  const root = $('frameHandles');
+  if (!root || frameHandles.size) return;
+  for (const f of world.photoFrames.list()) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'frame-handle';
+    el.dataset.frame = f.id;
+    el.title = '拖动调整相框大小（保持比例）';
+    el.setAttribute('aria-label', f.label + ' 拖动调整大小');
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (startScaleDrag(e, f.id)) {
+        try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (scaleDrag && e.pointerId === scaleDrag.pointerId) moveScaleDrag(e);
+    });
+    el.addEventListener('pointerup', (e) => {
+      if (scaleDrag) endScaleDrag(e);
+    });
+    el.addEventListener('pointercancel', () => { if (scaleDrag) endScaleDrag(); });
+    root.appendChild(el);
+    frameHandles.set(f.id, el);
+  }
+}
+
+function updateFrameHandles() {
+  const root = $('frameHandles');
+  if (!root) return;
+  const show = movingFrames && state.scene === 'home' && !placing;
+  root.classList.toggle('show', show);
+  if (!show) return;
+  for (const [id, el] of frameHandles) {
+    const f = world.photoFrames.getFrame(id);
+    if (!f) continue;
+    f.group.updateMatrixWorld(true);
+    _handleV.set(f.w / 2, -f.h / 2, f.barDepth).applyMatrix4(f.group.matrixWorld).project(camera);
+    const sx = (_handleV.x * 0.5 + 0.5) * innerWidth;
+    const sy = (-_handleV.y * 0.5 + 0.5) * innerHeight;
+    const visible = _handleV.z < 1 && sx > -28 && sx < innerWidth + 28 && sy > -28 && sy < innerHeight + 28;
+    el.style.display = visible ? '' : 'none';
+    el.style.left = Math.round(sx) + 'px';
+    el.style.top = Math.round(sy) + 'px';
+    el.classList.toggle('active', !!scaleDrag && scaleDrag.id === id);
+  }
+}
+
+function startScaleDrag(event, id) {
+  const frame = world.photoFrames.getFrame(id);
+  const cur = world.photoFrames.getPos(id);
+  const hit = frame ? wallHit(event, frame.wall) : null;
+  if (!frame || !cur || !hit) return false;
+  camAnim = null;
+  // 以相框中心为基准：拖得越远相框越大，拖回中心则缩小
+  const d0 = Math.hypot(hit.x - cur.x, hit.y - cur.y);
+  if (d0 < 0.08) return false;
+  scaleDrag = {
+    id, wall: frame.wall, cx: cur.x, cy: cur.y,
+    startK: frame.k, startDist: d0, pointerId: event.pointerId, moved: false,
+  };
+  controls.enabled = false;
+  document.body.classList.add('dragging-frame-size');
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('open'));
+  return true;
+}
+
+function moveScaleDrag(event) {
+  if (!scaleDrag || event.pointerId !== scaleDrag.pointerId) return;
+  const hit = wallHit(event, scaleDrag.wall);
+  if (!hit) return;
+  const d = Math.hypot(hit.x - scaleDrag.cx, hit.y - scaleDrag.cy);
+  if (d < 0.05) return;
+  const k = scaleDrag.startK * (d / scaleDrag.startDist);
+  const r = world.photoFrames.setSize(scaleDrag.id, k);
+  if (!r) return;
+  scaleDrag.moved = true;
+}
+
+function endScaleDrag() {
+  if (!scaleDrag) return;
+  const drag = scaleDrag;
+  scaleDrag = null;
+  controls.enabled = true;
+  document.body.classList.remove('dragging-frame-size');
+  if (drag.moved) {
+    state.frameSizes = world.photoFrames.getSizes();
+    state.framePositions = world.photoFrames.getPositions();
+    persist();
+    const f = world.photoFrames.getFrame(drag.id);
+    toast('相框尺寸已保存（' + Math.round((f?.k || 1) * 100) + '%），可继续拖动调整');
+  }
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  down = { x: e.clientX, y: e.clientY };
+  if (movingFrames && e.button === 0 && state.scene === 'home' && !placing) {
+    const id = frameAt(e);
+    if (id && startFrameDrag(e, id)) {
+      // 阻止 OrbitControls 在同一事件里开始旋转视角
+      e.stopImmediatePropagation();
+    }
+  }
+}, true);
+
+// 悬停相框时高亮并显示手型光标：只对相框自身做射线检测，不触碰高面数宠物模型
+function frameAt(event) {
+  if (state.scene !== 'home' || placing) return null;
+  const rect = canvas.getBoundingClientRect();
+  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(world.photoFrames.hitMeshes, false);
+  if (!hits.length) return null;
+  let o = hits[0].object;
+  while (o && !o.userData.pick) o = o.parent;
+  return o && o.userData.pick.type === 'frame' ? o.userData.pick.id : null;
+}
+canvas.addEventListener('pointermove', (e) => {
+  if (frameDrag) { moveFrameDrag(e); return; }
+  if (e.buttons || placing || state.scene !== 'home') { clearFrameHover(); return; }
+  const id = frameAt(e);
+  if (id === hoverFrame) return;
+  hoverFrame = id;
+  world.photoFrames.setHover(id);
+  canvas.style.cursor = id ? (movingFrames ? 'grab' : 'pointer') : '';
+});
+canvas.addEventListener('pointerleave', () => { if (!frameDrag) clearFrameHover(); });
+canvas.addEventListener('pointercancel', (e) => { if (frameDrag) endFrameDrag(e); });
+window.addEventListener('blur', () => { if (frameDrag) endFrameDrag(); if (scaleDrag) endScaleDrag(); });
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (frameDrag) { endFrameDrag(); return; }
+  if (scaleDrag) { endScaleDrag(); return; }
+  if (movingFrames) applyFrameMove(false);
+});
 canvas.addEventListener('pointerup', e => {
+  if (frameDrag) { endFrameDrag(e); return; }
   if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
   sfx.unlock();
   const hit = pickAt(e);
@@ -349,7 +599,7 @@ canvas.addEventListener('pointerup', e => {
     if (p.type === 'ground' && p.area === 'home') {
       const x = clamp(hit.point.x, -5.2, 5.2);
       const z = clamp(hit.point.z, -5.2, 5.2);
-      const obj = createPlaceable(placing, world.m);
+      const obj = createPlaceable(placing, world.homeM);
       obj.position.set(x, 0.02, z);
       world.placeablesRoot.add(obj);
       state.placed.push({ id: placing, x, z });
@@ -361,6 +611,12 @@ canvas.addEventListener('pointerup', e => {
   }
 
   if (p.type === 'dog') return; // 单击由 caress.onTap 弹动作环，按住拖动进入连续顺毛
+  if (p.type === 'frame' && state.scene === 'home') {
+    if (movingFrames) { toast('按住相框拖动就能换位置，松手自动保存'); return; }
+    sfx.click();
+    openFramePanel(p.id);
+    return;
+  }
   if (p.type === 'npc' && state.scene === 'park') { greetNPC(p.index); return; }
   if (p.type === 'facility' && state.scene === 'park') { commandFacility(p.id); return; }
   if (p.type === 'owner' && state.scene === 'park') {
@@ -414,11 +670,129 @@ export function setName(name) {
   persist();
 }
 
+// —— 墙上相框：自由调整位置 ——
+function applyFrameMove(on, quiet = false) {
+  on = !!on;
+  if (on && state.scene !== 'home') {
+    if (!quiet) toast('先回到小屋再调整相框位置');
+    return false;
+  }
+  if (movingFrames === on) return movingFrames;
+  if (frameDrag) endFrameDrag();
+  if (scaleDrag) endScaleDrag();
+  movingFrames = on;
+  if (on) buildFrameHandles();
+  if (on && placing) {
+    placing = null;
+    document.body.classList.toggle('mode-place', false);
+  }
+  hoverFrame = null;
+  world.photoFrames.setHover(null);
+  canvas.style.cursor = '';
+  document.body.classList.toggle('mode-framemove', movingFrames);
+  window.dispatchEvent(new CustomEvent('framemovechange', { detail: movingFrames }));
+  if (!quiet) {
+    toast(movingFrames
+      ? '相框调整模式：拖动相框换位置，拖右下角圆点改大小（保持比例），松手自动保存；点「完成」或按 Esc 退出'
+      : '已退出相框调整模式');
+  }
+  return movingFrames;
+}
+
+export function setFrameMove(on = !movingFrames, quiet = false) {
+  return applyFrameMove(on, quiet);
+}
+
+export function resetFramePositions() {
+  if (state.scene !== 'home') { toast('先回到小屋再调整相框位置'); return; }
+  if (frameDrag) endFrameDrag();
+  if (scaleDrag) endScaleDrag();
+  world.photoFrames.resetLayout();
+  state.framePositions = {};
+  state.frameSizes = {};
+  persist();
+  toast('已恢复相框默认位置与尺寸');
+}
+
+// 相框面板里的尺寸滑块：按比例缩放，返回夹紧后的实际倍率与尺寸
+export function setFrameSize(id, k) {
+  if (state.scene !== 'home') { toast('先回到小屋再调整相框尺寸'); return null; }
+  const r = world.photoFrames.setSize(id, k);
+  if (!r) return null;
+  state.frameSizes = world.photoFrames.getSizes();
+  state.framePositions = world.photoFrames.getPositions();
+  persist();
+  return r;
+}
+
+export function getFrameRange(id) {
+  return world.photoFrames.getSizeRange(id);
+}
+
 export function startPlacing(id) {
   if (state.scene !== 'home') { toast('先回到小屋再布置哦'); return; }
+  if (movingFrames) applyFrameMove(false, true);
   placing = placing === id ? null : id;
+  if (placing) {
+    hoverFrame = null;
+    world.photoFrames.setHover(null);
+    canvas.style.cursor = '';
+  }
   document.body.classList.toggle('mode-place', !!placing);
   toast(placing ? '布置模式：点小屋地面放「' + RULES.placeables.find(p => p.id === id).label + '」，再点按钮退出' : '退出布置模式');
+}
+
+// —— 墙上相框：选择 / 上传 / 移除照片 ——
+export function getFrameList() {
+  return world.photoFrames.list();
+}
+
+export function getWallPhotos() {
+  return state.photos;
+}
+
+export function selectFrame(id) {
+  if (!world.photoFrames.getFrame(id)) return;
+  openFramePanel(id);
+}
+
+export async function uploadFramePhoto(id, file) {
+  const frame = world.photoFrames.getFrame(id);
+  if (!frame) return { ok: false, error: '相框不存在' };
+  toast('正在把照片装进「' + frame.label + '」…');
+  try {
+    const { dataUrl, canvas } = await fileToWallPhoto(file, frame.aspect);
+    world.photoFrames.setPhotoCanvas(id, canvas);
+    state.photos[id] = dataUrl;
+    const saved = saveWallPhotos(state.photos);
+    window.dispatchEvent(new CustomEvent('wallphotoschange'));
+    if (!saved) {
+      toast('照片已装进相框，但浏览器存储空间不足，刷新后可能丢失');
+      return { ok: true, saved: false };
+    }
+    sfx.reward();
+    toast('照片已经装进「' + frame.label + '」啦');
+    return { ok: true, saved: true };
+  } catch (err) {
+    toast(err?.message || '照片处理失败，请换一张试试');
+    return { ok: false, error: err?.message || 'failed' };
+  }
+}
+
+export function clearFramePhoto(id) {
+  const frame = world.photoFrames.getFrame(id);
+  if (!frame) return false;
+  if (!state.photos[id] && !frame.hasPhoto) {
+    toast('这个相框还是空的，点「上传照片」放一张吧');
+    return false;
+  }
+  delete state.photos[id];
+  saveWallPhotos(state.photos);
+  world.photoFrames.clearPhoto(id);
+  window.dispatchEvent(new CustomEvent('wallphotoschange'));
+  sfx.click();
+  toast('照片已从「' + frame.label + '」取下');
+  return true;
 }
 
 export function getPetMode() {
@@ -437,44 +811,79 @@ export function toggleDayNight() {
   return next;
 }
 
+const MODEL_LABEL = { cartoon: '卡通柴犬', real: 'Tripo 写实柴犬', mint: 'Mint 写实柴犬', golden: 'Grab3D 写实金毛' };
+
+function detachGlb() {
+  if (!glbPet) return;
+  scene.remove(glbPet.root);
+  glbPet.dispose();
+  glbPet = null;
+  glbKey = '';
+  glbStats = null;
+}
+
+function countGlbStats(model) {
+  let tris = 0, bones = 0;
+  const texs = new Set();
+  model.traverse((o) => {
+    if (o.isBone) bones++;
+    if (o.isMesh && o.geometry) {
+      const g = o.geometry;
+      tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
+      for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+        if (!m) continue;
+        for (const v of Object.values(m)) if (v?.isTexture) texs.add(v);
+      }
+    }
+  });
+  return { triangles: Math.round(tris), bones, textures: texs.size };
+}
+
 export async function setPetModel(mode) {
-  if (mode === petMode && !(mode === 'real' && !glbPet)) {
-    return { mode: petMode, note: '当前已经是' + (mode === 'real' ? ' Tripo 写实柴犬' : '卡通柴犬') };
+  if (!MODEL_LABEL[mode]) return { mode: petMode, note: '未知形象' };
+  if (mode === petMode && (mode === 'cartoon' || glbKey === mode)) {
+    return { mode: petMode, note: '当前已经是' + MODEL_LABEL[mode] };
   }
   const interrupted = cancelActiveAction();
-  if (mode === 'real') {
-    if (!glbPet) {
-      toast('正在加载写实柴犬（Blender 绑骨版，3.7 MB）…');
-      glbPet = await loadGlbPet();
-      glbPet.name = state.name;
+  const pos = dog.root.position.clone();
+  const yaw = dog.root.rotation.y;
+
+  if (mode === 'cartoon') {
+    detachGlb();
+    scene.remove(cartoonDog.root);
+    cartoonDog.root.position.copy(pos);
+    cartoonDog.root.rotation.y = yaw;
+    scene.add(cartoonDog.root);
+    dog = cartoonDog;
+    petMode = 'cartoon';
+  } else {
+    // 先加载成功再释放旧模型，避免加载失败时把当前宠物一起销毁
+    let nextPet = glbKey === mode ? glbPet : null;
+    if (!nextPet) {
+      toast(`正在加载${MODEL_LABEL[mode]}…`);
+      nextPet = await loadGlbPet(MODEL_FILES[mode] || MODEL_FILES.shiba);
+      nextPet.name = state.name;
     }
-    const pos = dog.root.position.clone();
-    const yaw = dog.root.rotation.y;
+    if (nextPet !== glbPet) detachGlb();
+    glbPet = nextPet;
+    glbKey = mode;
+    glbStats = countGlbStats(glbPet.model);
     scene.remove(cartoonDog.root);
     glbPet.root.position.copy(pos);
     glbPet.root.rotation.y = yaw;
     scene.add(glbPet.root);
     dog = glbPet;
-    petMode = 'real';
-    state.petModel = 'real';
-    rebuildPickables();
-    persist();
-    notifyModelChange();
-    return { mode: 'real', note: (interrupted ? '已结束当前动作。' : '') + '已切换写实柴犬：Blender 20 骨绑骨 + 10 组关节动画（换毛色/耳型仅卡通模式可用）' };
+    petMode = mode;
   }
-  const pos = dog.root.position.clone();
-  const yaw = dog.root.rotation.y;
-  if (glbPet) scene.remove(glbPet.root);
-  cartoonDog.root.position.copy(pos);
-  cartoonDog.root.rotation.y = yaw;
-  scene.add(cartoonDog.root);
-  dog = cartoonDog;
-  petMode = 'cartoon';
-  state.petModel = 'cartoon';
+  state.petModel = petMode;
   rebuildPickables();
   persist();
   notifyModelChange();
-  return { mode: 'cartoon', note: (interrupted ? '已结束当前动作。' : '') + '已切回卡通柴犬：可换毛色/耳型/项圈与完整关节动画' };
+  const prefix = interrupted ? '已结束当前动作。' : '';
+  const note = mode === 'cartoon'
+    ? '已切回卡通柴犬：可换毛色/耳型/项圈与完整关节动画'
+    : `已切换${MODEL_LABEL[mode]}：${glbStats.bones} 骨 / ${glbStats.triangles} 面 / ${glbPet.clips.length} 组动画`;
+  return { mode: petMode, note: prefix + note + (mode === 'cartoon' ? '' : '（换毛色/耳型仅卡通模式可用）') };
 }
 
 function notifyModelChange() {
@@ -552,7 +961,7 @@ export function analyzePhoto(file) {
     });
     const apply = async () => {
       // 毛色/耳型只作用于参数化卡通模型，避免用户在写实模式下上传照片得到「无任何变化」
-      if (petMode === 'real') {
+      if (petMode !== 'cartoon') {
         try { await setPetModel('cartoon'); } catch (_) {}
       }
       setCoat(best);
@@ -566,7 +975,7 @@ export function analyzePhoto(file) {
 
 function restorePlaced() {
   for (const item of state.placed) {
-    const obj = createPlaceable(item.id, world.m);
+    const obj = createPlaceable(item.id, world.homeM);
     obj.position.set(item.x, 0.02, item.z);
     world.placeablesRoot.add(obj);
   }
@@ -675,6 +1084,7 @@ function tick() {
   const t = clock.elapsedTime;
   if (budget.sample(raw * 1000)) budget.applyPixelRatio();
   lighting.update(dt);
+  world.setHomeNight(lighting.night);
 
   if (camAnim) {
     camAnim.t = Math.min(1, camAnim.t + dt * 1.6);
@@ -697,7 +1107,7 @@ function tick() {
   updateOwner(dt, t);
   updateDog(dt, t);
   dogSpeed = Math.hypot(dog.root.position.x - prevX, dog.root.position.z - prevZ) / Math.max(dt, 0.001);
-  if (petMode === 'real' && glbPet) {
+  if (glbPet && petMode !== 'cartoon') {
     glbPet.setMoveSpeed(dogSpeed);
     let look = null;
     if (dog.action === 'ball' && world.ball.visible) look = world.ball.position;
@@ -721,6 +1131,7 @@ function tick() {
   const active = !!camAnim || dog.action !== 'idle' || pendingCommand !== null || isCaressing;
   budget.requestShadow(performance.now(), active);
   renderer.render(scene, camera);
+  updateFrameHandles();
 }
 
 async function boot() {
@@ -742,10 +1153,15 @@ async function boot() {
   }
   restorePlaced();
   setEarStyle(state.earStyle);
-  // 先恢复写实模型再初始化 UI，避免存档标记 real 但加载失败时按钮与实际模型不一致
-  if (state.petModel === 'real') {
+  // 先恢复写实模型再初始化 UI，避免存档标记 real/golden 但加载失败时按钮与实际模型不一致
+  const modelParam = params.get('model');
+  const wantModel = modelParam === 'golden' ? 'golden'
+    : modelParam === 'mint' ? 'mint'
+      : (modelParam === 'rigged' || modelParam === 'soft') ? 'real'
+        : state.petModel;
+  if (wantModel !== 'cartoon') {
     try {
-      await setPetModel('real');
+      await setPetModel(wantModel);
     } catch (err) {
       console.warn('real pet restore failed:', err);
       state.petModel = 'cartoon';
@@ -758,6 +1174,8 @@ async function boot() {
     state, setScene, doAction, setCoat, setCollar, setEarStyle, setName,
     startPlacing, resetSave, analyzePhoto, setPetModel, getPetMode,
     toggleDayNight, isNight,
+    getFrameList, getWallPhotos, selectFrame, uploadFramePhoto, clearFramePhoto,
+    setFrameMove, resetFramePositions, setFrameSize, getFrameRange,
   });
   setScene(params.get('scene') === 'park' ? 'park' : 'home');
   updateHUD(state);
@@ -770,14 +1188,52 @@ async function boot() {
       };
       return {
         petMode, action: dog.action, busy: isBusy(), pending: !!pendingCommand,
-        night: lighting.isNight, exposure: renderer.toneMappingExposure,
+        night: lighting.isNight, nightBlend: lighting.night, exposure: renderer.toneMappingExposure,
+        homeLight: (() => {
+          const w = world.homeLights.windowSun;
+          const c = w.shadow.camera;
+          return {
+            intensity: +w.intensity.toFixed(2), cast: w.castShadow,
+            map: w.shadow.map ? w.shadow.map.width : 0, cam: [c.left, c.right, c.top, c.bottom],
+          };
+        })(),
         pixelRatio: budget.pixelRatio, budgetLevel: budget.level,
         caressing: caress.active, caressZone: caress.zone, caressStrokes: caress.strokes,
+        glbKey, glbStats,
         realFurBundles: glbPet ? glbPet.furMeshes.length : 0,
         realFurInstances: glbPet ? glbPet.furMeshes.reduce((a, m) => a + m.count, 0) : 0,
         realMorphTargets: glbPet ? Object.keys(glbPet.morphIndex) : [],
         realMorphInfluences: glbPet ? glbPet.getMorphInfluences() : [],
+        floorTextures: (() => {
+          const fm = world.homeM.floorWood;
+          return {
+            diff: !!(fm.map?.image?.width), normal: !!(fm.normalMap?.image?.width),
+            size: fm.map?.image?.width || 0,
+            repeat: fm.map ? [fm.map.repeat.x, fm.map.repeat.y] : null,
+            roughness: fm.roughness, env: fm.envMapIntensity,
+          };
+        })(),
         cartoonEars: cartoonDog.ears.map(e => e.rotation.z),
+        frames: world.photoFrames.debugInfo(),
+        wallPhotos: Object.keys(state.photos),
+        hoverFrame,
+        frameMoveMode: movingFrames,
+        frameDragging: !!frameDrag,
+        frameScaling: !!scaleDrag,
+        framePositions: world.photoFrames.getPositions(),
+        frameSizes: world.photoFrames.getSizes(),
+        frameHandleScreens: [...frameHandles.entries()].map(([id, el]) => ({
+          id, x: parseInt(el.style.left || '0', 10), y: parseInt(el.style.top || '0', 10),
+          display: el.style.display || '', visible: getComputedStyle(el).display !== 'none',
+        })),
+        frameScreens: world.photoFrames.list().map(f => {
+          const v = f.center.clone().project(camera);
+          return {
+            id: f.id, label: f.label, hasPhoto: f.hasPhoto,
+            x: Math.round((v.x * 0.5 + 0.5) * innerWidth),
+            y: Math.round((-v.y * 0.5 + 0.5) * innerHeight),
+          };
+        }),
         ballVisible: world.ball.visible, kibbleVisible: world.kibble.visible,
         ownerScreen: project(world.owner.position, 1),
         dogScreen: project(dog.root.position, 0.8),

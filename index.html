@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>汪汪小社区 · 3D 宠物养成</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="./styles.css">
 <script type="importmap">
 {
@@ -37,11 +38,20 @@
   <a href="./walk-map-tianditu.html" style="color:#e98b4c;font-weight:700;text-decoration:none;border-left:1px solid #eadfce;padding-left:10px">换地点</a>
 </div>
 
+<div class="frame-move-bar" id="frameMoveBar">
+  <span>相框调整中 · 拖相框换位置，拖右下角圆点改大小（保持比例），松手自动保存</span>
+  <button id="btnFrameMoveDone">完成</button>
+</div>
+
+<div class="frame-handles" id="frameHandles"></div>
+
 <div class="hint">
   <b>怎么玩</b><br>
   点自家宠物 = 弹出动作菜单<br>
   按住宠物拖动 = 分区顺毛（背/耳根/下巴/爪）<br>
   点地面 = 走过去 / 主人带路<br>
+  点墙上相框 = 上传照片、调大小<br>
+  布置里可拖动/缩放相框<br>
   点社区设施 = 跳圈、喝水、绕桩<br>
   点邻居小狗 = 打招呼赚硬币<br>
   拖拽旋转视角，滚轮缩放
@@ -60,7 +70,7 @@
 <div class="panel" id="customPanel">
   <h2>装扮我的伙伴</h2>
   <div class="row-label">3D 形象</div>
-  <div class="chips"><button class="chip sel" id="btnModelCartoon">卡通柴犬</button><button class="chip" id="btnModelReal">Tripo 写实柴犬</button></div>
+  <div class="chips"><button class="chip sel" id="btnModelCartoon">卡通柴犬</button><button class="chip" id="btnModelMint">写实柴犬</button><button class="chip" id="btnModelReal">Tripo 柴犬</button><button class="chip" id="btnModelGolden">写实金毛</button></div>
   <div class="report-note" id="modelNote">卡通参数化模型：可换毛色/耳型/项圈，带完整关节动画。</div>
   <div class="row-label">品种与毛色</div>
   <div class="swatches" id="swatches"></div>
@@ -76,7 +86,26 @@
   <h2>布置小屋</h2>
   <div class="row-label">选一个物件，再点房间地面摆放</div>
   <div class="chips" id="placeables"></div>
-  <div class="report-note">布置会自动存档，下次回来还在原位。</div>
+  <div class="row-label">墙上照片墙</div>
+  <button class="act-btn wide" id="btnWallFrames" style="margin:0 0 8px">管理墙上相框</button>
+  <button class="act-btn wide" id="btnMoveFrames" style="margin:0 0 8px">拖动调整相框位置与大小</button>
+  <button class="act-btn wide subtle" id="btnResetFrames" style="margin:0">恢复相框默认布局</button>
+  <div class="report-note">相框可自由拖动换位置，也可拖右下角圆点或点相框用滑块改大小（始终保持 16:9 / 9:16），松手自动存档；直接点墙上的相框可上传照片。</div>
+</div>
+
+<div class="panel" id="framePanel">
+  <h2>墙上相框</h2>
+  <div class="row-label" id="frameTitle">空白相框</div>
+  <div class="chips frame-chips" id="frameChips"></div>
+  <div class="frame-preview" id="framePreview"></div>
+  <div class="row-label">相框尺寸 <span class="size-value" id="frameSizeText">100%</span></div>
+  <div class="frame-size-row">
+    <input type="range" id="frameSizeRange" min="50" max="160" step="1" value="100" aria-label="相框尺寸">
+    <button class="act-btn subtle" id="btnFrameSizeReset" title="恢复默认大小">默认</button>
+  </div>
+  <button class="act-btn primary wide" id="btnFrameUpload">上传照片</button>
+  <button class="act-btn wide" id="btnFrameClear">移除照片</button>
+  <div class="report-note">相框均为 16:9 横版或 9:16 竖版，改大小会等比缩放、照片比例不变；支持 JPG / PNG / WebP，仅保存在本机浏览器，不会上传服务器。</div>
 </div>
 
 <div class="panel" id="photoPanel">
@@ -102,6 +131,7 @@
 <div class="toast" id="toast"></div>
 <div class="bubble" id="bubble"></div>
 <input type="file" id="photoInput" accept="image/*" hidden>
+<input type="file" id="frameInput" accept="image/*" hidden>
 
 <script>
 function showLoadError(msg) {
@@ -131,6 +161,6 @@ window.addEventListener('unhandledrejection', function (e) {
   showLoadError(String(e.reason && e.reason.message || e.reason));
 });
 </script>
-<script type="module" src="./src/game.js?v=audit2"></script>
+<script type="module" src="./src/game.js?v=frames6"></script>
 </body>
 </html>

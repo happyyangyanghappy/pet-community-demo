@@ -3,16 +3,57 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clamp, damp } from './utils.js';
 
 const PI = Math.PI;
-const MODEL_YAW = -PI / 2;   // Tripo 模型头朝 +X，转到与游戏一致的 +Z
-const MODEL_SCALE = 3.0;     // 原始高 0.646 → scaled ≈ 1.94，匹配卡通狗体量
 const FADE = 0.18;           // 动作剪辑交叉淡入淡出时长
 
-// 游戏动作 → Blender 导出的动画剪辑名
-const ACTION_CLIP = {
+// 游戏动作 → 各模型实际动画剪辑名
+const SHIBA_CLIP = {
   idle: 'idle', walk: 'walk', ball: 'walk', pet: 'pet',
   eat: 'eat', drink: 'drink', sit: 'sit', handshake: 'handshake',
   spin: 'idle', shake: 'shake', roll: 'idle', hoop: 'hoop',
   weave: 'walk', greet: 'greet',
+};
+const GOLDEN_CLIP = {
+  idle: 'idle', walk: 'walk', ball: 'run', pet: 'idle',
+  eat: 'eat', drink: 'eat', sit: 'sit', handshake: 'sit',
+  spin: 'idle', shake: 'idle', roll: 'idle', hoop: 'idle',
+  weave: 'walk', greet: 'idle',
+};
+
+// 把游戏微动使用的逻辑骨骼名映射到各骨架的实际骨骼名
+const GOLDEN_BONES = {
+  chest: 'chest', spine: 'spine2', neck: 'neck1', head: 'head',
+  earL: 'ear.L', earR: 'ear.R', tail1: 'tail3', tail2: 'tail2',
+  pelvis: 'hips',
+  flUpper: 'frontUpr.L', flLower: 'frontLwr.L',
+  frUpper: 'frontUpr.R', frLower: 'frontLwr.R',
+  blUpper: 'rearLeg.L_01', blLower: 'rearLwr.L',
+  brUpper: 'rearLeg.R_01', brLower: 'rearLwr.R',
+};
+
+const PRESETS = {
+  shiba: {
+    key: 'shiba', yaw: -PI / 2, scale: 3.0, clip: SHIBA_CLIP, bones: null,
+    fur: true, sitSink: 0.30, label: 'Tripo 写实柴犬',
+  },
+  mint: {
+    key: 'mint', yaw: -PI / 2, scale: 1.12, clip: SHIBA_CLIP, bones: null,
+    // Mint 柴犬自带 PBR 三贴图（diffuse / ORM / normal），表面已足够写实；实例绒毛在长腿体型上偏噪点，默认关闭
+    fur: false,
+    sitSink: 0.30, label: 'Mint 写实柴犬',
+  },
+  golden: {
+    key: 'golden', yaw: 0, scale: 2.6, clip: GOLDEN_CLIP, bones: GOLDEN_BONES,
+    // 原资产 sit 6.67s / eat 4.17s，坐姿峰值在 4.1s；游戏动作窗口 2.3s / 2.4s，需加速匹配
+    clipTimeScale: { sit: 3.0, eat: 2.0 },
+    // 金毛用高模烘焙法线表现毛发层次，不套用柴犬骨架的绒毛锚点
+    fur: false, sitSink: 0.04, label: 'Grab3D 写实金毛',
+  },
+};
+
+export const MODEL_FILES = {
+  shiba: './models/shiba_tripo_soft.glb',
+  mint: './models/shiba_mint_rigged.glb',
+  golden: './models/golden_retriever.glb',
 };
 
 const _q = new THREE.Quaternion();
@@ -20,7 +61,7 @@ const _e = new THREE.Euler();
 const _v = new THREE.Vector3();
 
 // 有骨骼剪辑接管的动作只补刚体位移，避免与关节动画叠加变形
-function rigidFor(action, p, t, rigged, gait = 0) {
+function rigidFor(action, p, t, rigged, gait = 0, sitSink = 0.30) {
   const s = Math.sin;
   const abs = Math.abs;
   if (rigged) {
@@ -33,7 +74,7 @@ function rigidFor(action, p, t, rigged, gait = 0) {
         return { rx: 0, ry: 0, rz: 0, y: 0, sy: 1 };
       case 'sit': {
         const k = s(p * PI);
-        return { rx: 0, ry: 0, rz: 0, y: -k * 0.30, sy: 1 - k * 0.06 };
+        return { rx: 0, ry: 0, rz: 0, y: -k * sitSink, sy: 1 - k * sitSink * 0.2 };
       }
       case 'shake': return { rx: 0, ry: 0, rz: s(t * 22) * 0.10, y: 0, sy: 1 };
       case 'hoop': return { rx: 0, ry: 0, rz: 0, y: s(p * PI) * 0.72, sy: 1 };
@@ -83,17 +124,22 @@ function rigidFor(action, p, t, rigged, gait = 0) {
   }
 }
 
-const DEFAULT_MODEL = new URLSearchParams(location.search).get('model') === 'rigged'
-  ? './models/shiba_tripo_rigged.glb' : './models/shiba_tripo_soft.glb';
+const MODEL_PARAM = new URLSearchParams(location.search).get('model');
+export const DEFAULT_MODEL = MODEL_PARAM === 'rigged'
+  ? './models/shiba_tripo_rigged.glb'
+  : MODEL_PARAM === 'golden' ? MODEL_FILES.golden
+    : MODEL_PARAM === 'mint' ? MODEL_FILES.mint : MODEL_FILES.shiba;
 
 export async function loadGlbPet(url = DEFAULT_MODEL) {
+  const preset = url.includes('golden_retriever') ? PRESETS.golden
+    : url.includes('shiba_mint') ? PRESETS.mint : PRESETS.shiba;
   const gltf = await new GLTFLoader().loadAsync(url);
   const root = new THREE.Group();
   const rig = new THREE.Group();
   const model = gltf.scene;
 
-  model.rotation.y = MODEL_YAW;
-  model.scale.setScalar(MODEL_SCALE);
+  model.rotation.y = preset.yaw;
+  model.scale.setScalar(preset.scale);
   const bones = {};
   let morphMesh = null;
   let morphIndex = {};
@@ -129,16 +175,17 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
 
   function playClip(action) {
     if (!mixer) return;
-    const clip = clipMap.get(ACTION_CLIP[action] || 'idle') || clipMap.get('idle') || clips[0];
+    const clip = clipMap.get(preset.clip[action] || 'idle') || clipMap.get('idle') || clips[0];
     if (!clip) return;
     const next = mixer.clipAction(clip);
     next.setLoop(THREE.LoopRepeat, Infinity);
+    next.timeScale = preset.clipTimeScale?.[clip.name] || 1;
     if (next === activeAction) return;
     next.reset().play();
     if (activeAction) activeAction.crossFadeTo(next, FADE, false);
     else next.fadeIn(FADE);
     activeAction = next;
-    if (clip.name === 'walk') walkAction = next;
+    if (clip.name === 'walk' || clip.name === 'run') walkAction = next;
   }
   playClip('idle');
 
@@ -147,11 +194,13 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
   const furMeshes = [];
   async function buildFur() {
     try {
-      const res = await fetch('./assets/shiba_fur_anchors.json');
+      const res = await fetch(preset.furAnchors || './assets/shiba_fur_anchors.json');
       if (!res.ok) return;
       const data = await res.json();
-      const geo = new THREE.ConeGeometry(0.0012, 0.006, 4, 1, true);
-      geo.translate(0, 0.003, 0);
+      const fr = preset.furRadius || 0.0012;
+      const fl = preset.furLength || 0.006;
+      const geo = new THREE.ConeGeometry(fr, fl, 4, 1, true);
+      geo.translate(0, fl * 0.5, 0);
       const mat = new THREE.MeshStandardMaterial({
         color: 0xffffff, roughness: 0.96, metalness: 0,
         side: THREE.DoubleSide, envMapIntensity: 0.38,
@@ -168,14 +217,20 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
         const items = list.filter((_, i) => i % step === 0);
         const im = new THREE.InstancedMesh(geo, mat, items.length);
         for (let i = 0; i < items.length; i++) {
-          const [px, py, pz, nx, ny, nz, shade] = items[i];
+          const item = items[i];
+          const [px, py, pz, nx, ny, nz] = item;
           pos.set(px, py, pz);
           dir.set(nx, ny, nz).normalize();
           q.setFromUnitVectors(up, dir);
           scl.set(1, 0.75 + ((i * 37) % 100) / 180, 1);
           m.compose(pos, q, scl);
           im.setMatrixAt(i, m);
-          col.copy(cBelly).lerp(cBack, shade);
+          if (item.length >= 9) {
+            // Mint 锚点：第 7-9 位是 diffuse 贴图采样的 sRGB 毛色，与体表分区完全一致
+            col.setRGB(item[6], item[7], item[8], THREE.SRGBColorSpace);
+          } else {
+            col.copy(cBelly).lerp(cBack, item[6]);
+          }
           im.setColorAt(i, col);
         }
         im.instanceMatrix.needsUpdate = true;
@@ -190,7 +245,7 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
       }
     } catch (err) { console.warn('fur anchors unavailable:', err); }
   }
-  buildFur();
+  if (preset.fur) buildFur();
 
   // 程序化叠加层：mixer 每帧写入基础姿态，这里在其后叠加小幅度微动，不会累积漂移
   const lookTarget = new THREE.Vector3();
@@ -220,7 +275,7 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
   }
 
   function addRot(name, x = 0, y = 0, z = 0) {
-    const b = bones[name];
+    const b = bones[preset.bones?.[name] || name];
     if (!b || (!x && !y && !z)) return;
     _e.set(x, y, z, 'XYZ');
     b.quaternion.multiply(_q.setFromEuler(_e));
@@ -301,8 +356,33 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
 
   return {
     root, rig, model, mixer, bones, furMeshes, morphIndex,
+    presetKey: preset.key,
+    presetLabel: preset.label,
     getMorphInfluences: () => morphMesh?.morphTargetInfluences?.slice() || [],
     clips,
+    dispose() {
+      if (mixer) mixer.stopAllAction();
+      const geos = new Set(), mats = new Set(), texs = new Set();
+      model.traverse((o) => {
+        if (o.isMesh) {
+          if (o.geometry) geos.add(o.geometry);
+          for (const m of (Array.isArray(o.material) ? o.material : [o.material])) {
+            if (!m) continue;
+            mats.add(m);
+            for (const v of Object.values(m)) if (v?.isTexture) texs.add(v);
+          }
+        }
+      });
+      for (const im of furMeshes) {
+        if (im.geometry) geos.add(im.geometry);
+        if (im.material) mats.add(im.material);
+        im.dispose();
+      }
+      for (const g of geos) g.dispose();
+      for (const t of texs) t.dispose();
+      for (const m of mats) m.dispose();
+      furMeshes.length = 0;
+    },
     isGlb: true,
     hasRig: clips.length > 0,
     species: 'dog',
@@ -333,7 +413,8 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
       if (this.mixer) {
         // 步速匹配实际位移速度，减少滑步
         if (walkAction && (this.action === 'walk' || this.action === 'ball' || this.action === 'weave')) {
-          walkAction.timeScale = clamp(0.85 + moveSpeed * 0.2, 0.85, 1.35);
+          walkAction.timeScale = (preset.clipTimeScale?.[walkAction.getClip().name] || 1)
+            * clamp(0.85 + moveSpeed * 0.2, 0.85, 1.35);
         }
         this.mixer.update(dt);
         overlayMicroMotion.call(this, dt, t);
@@ -357,7 +438,7 @@ export async function loadGlbPet(url = DEFAULT_MODEL) {
       }
       const p = this.actionDur > 0 ? clamp(this.actionTime / this.actionDur, 0, 1) : 0;
       updateMorph(dt, t, this.action, p);
-      const g = rigidFor(this.action, p, t, this.hasRig, gait);
+      const g = rigidFor(this.action, p, t, this.hasRig, gait, preset.sitSink);
       const direct = this.action === 'roll' || this.action === 'spin';
       this.rig.rotation.x = direct ? g.rx : damp(this.rig.rotation.x, g.rx, 12, dt);
       this.rig.rotation.y = direct ? g.ry : damp(this.rig.rotation.y, g.ry, 12, dt);

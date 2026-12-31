@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { PALETTE, RULES } from './config.js';
 import { addMesh, cachedBox, cachedCylinder, cachedSphere, tagPick, toon } from './utils.js';
+import { addRoomLights, createContactShadow, createRoomMaterials, ROOM_LAMP_POS } from './room.js';
+import { createPhotoFrames } from './frames.js';
 
 const M = {};
 function mats() {
@@ -9,43 +11,6 @@ function mats() {
   for (const [k, v] of Object.entries(PALETTE)) M[k] = toon(v);
   M.ready = true;
   return M;
-}
-
-function rugTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#f7d0d8';
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.strokeStyle = '#fff6e8';
-  ctx.lineWidth = 8;
-  ctx.beginPath(); ctx.arc(128, 128, 104, 0, Math.PI * 2); ctx.stroke();
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(128, 128, 86, 0, Math.PI * 2); ctx.stroke();
-  ctx.fillStyle = '#fff6e8';
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const x = 128 + Math.cos(a) * 95, y = 128 + Math.sin(a) * 95;
-    ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function paintingTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 192;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#cfe9f7'; ctx.fillRect(0, 0, 256, 192);
-  ctx.fillStyle = '#fff3c4'; ctx.beginPath(); ctx.arc(198, 48, 26, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = '#b5dea0';
-  ctx.beginPath(); ctx.moveTo(0, 150); ctx.quadraticCurveTo(70, 96, 140, 140); ctx.quadraticCurveTo(200, 110, 256, 145); ctx.lineTo(256, 192); ctx.lineTo(0, 192); ctx.fill();
-  ctx.fillStyle = '#8cc78a';
-  ctx.beginPath(); ctx.moveTo(0, 170); ctx.quadraticCurveTo(100, 130, 256, 175); ctx.lineTo(256, 192); ctx.lineTo(0, 192); ctx.fill();
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 function cloud(x, y, z, s = 1, m) {
@@ -132,98 +97,102 @@ export function createPlaceable(id, m = mats()) {
 
 export function buildWorld(scene) {
   const m = mats();
+  const hM = createRoomMaterials();
   const homeGroup = new THREE.Group();
   const parkGroup = new THREE.Group();
   scene.add(homeGroup, parkGroup);
 
-  const floor = addMesh(homeGroup, cachedBox(13, 0.4, 13, 0.16), m.floor, 0, -0.2, 0);
-  for (let i = -5.5; i <= 5.5; i += 1.1) {
-    addMesh(homeGroup, new THREE.BoxGeometry(12.4, 0.015, 0.035), m.woodDark, 0, 0.008, i);
-  }
-  addMesh(homeGroup, cachedBox(13, 4.6, 0.35, 0.1), m.wall, 0, 2.3, -6.4);
-  addMesh(homeGroup, cachedBox(0.35, 4.6, 13, 0.1), m.wall, -6.4, 2.3, 0);
-  addMesh(homeGroup, cachedBox(13, 0.22, 0.42, 0.05), m.cream, 0, 0.11, -6.18);
-  addMesh(homeGroup, cachedBox(0.42, 0.22, 13, 0.05), m.cream, -6.18, 0.11, 0);
-  addMesh(homeGroup, cachedBox(13.6, 0.3, 1.15, 0.08), m.roof, 0, 4.72, -6.4);
-  addMesh(homeGroup, cachedBox(1.15, 0.3, 13.6, 0.08), m.roof, -6.4, 4.72, 0);
+  // 写实木地板：顶面使用 Poly Haven 实木地板 PBR（漫反射 + 粗糙度 + 法线），侧边深色木收口
+  // 保持单个 floor mesh 作为拾取目标，点击/放置交互不受影响
+  const floor = addMesh(homeGroup, new THREE.BoxGeometry(13, 0.4, 13),
+    [hM.woodDark, hM.woodDark, hM.floorWood, hM.woodDark, hM.woodDark, hM.woodDark], 0, -0.2, 0);
+
+  // 墙体：前墙按真实窗洞拆成四块墙板，窗光才能穿入室内投出窗格光斑；UV 按世界尺寸缩放保持灰泥纹理密度
+  const TILE = 4.3;
+  const wallPanel = (w, h, d, x, y, z, su, sv) => {
+    const geo = new THREE.BoxGeometry(w, h, d);
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv);
+    uv.needsUpdate = true;
+    return addMesh(homeGroup, geo, hM.wall, x, y, z);
+  };
+  wallPanel(3.24, 4.6, 0.35, -4.88, 2.3, -6.4, 3.24 / TILE, 4.6 / TILE);
+  wallPanel(6.64, 4.6, 0.35, 3.18, 2.3, -6.4, 6.64 / TILE, 4.6 / TILE);
+  wallPanel(3.12, 1.19, 0.35, -1.7, 4.005, -6.4, 3.12 / TILE, 1.19 / TILE);
+  wallPanel(3.12, 1.69, 0.35, -1.7, 0.845, -6.4, 3.12 / TILE, 1.69 / TILE);
+  wallPanel(0.35, 4.6, 13, -6.4, 2.3, 0, 13 / TILE, 4.6 / TILE);
+  // 实木踢脚线与石膏顶线
+  addMesh(homeGroup, cachedBox(13, 0.18, 0.09, 0.02), hM.trim, 0, 0.09, -6.19);
+  addMesh(homeGroup, cachedBox(0.09, 0.18, 13, 0.02), hM.trim, -6.19, 0.09, 0);
+  addMesh(homeGroup, cachedBox(13, 0.14, 0.22, 0.03), hM.trim, 0, 4.44, -6.2);
+  addMesh(homeGroup, cachedBox(0.22, 0.14, 13, 0.03), hM.trim, -6.2, 4.44, 0);
 
   const win = new THREE.Group();
   win.position.set(-1.7, 2.55, -6.18);
   homeGroup.add(win);
-  addMesh(win, cachedBox(3.5, 2.1, 0.12, 0.1), m.white, 0, 0, 0);
-  addMesh(win, cachedBox(3.12, 1.72, 0.14, 0.05), m.blue, 0, 0, 0.02);
-  addMesh(win, cachedBox(0.09, 1.8, 0.18, 0.02), m.white, 0, 0, 0.06);
-  addMesh(win, cachedBox(3.2, 0.09, 0.18, 0.02), m.white, 0, 0, 0.06);
-  addMesh(win, cachedBox(3.7, 0.16, 0.4, 0.04), m.wood, 0, -1.08, 0.14);
+  // 窗外天空与远景：放在墙外表面之后，透过真实窗洞可见
+  const outside = addMesh(win, new THREE.PlaneGeometry(5.2, 3.2), hM.sky, 0, 0, -0.62);
+  outside.castShadow = false; outside.receiveShadow = false;
+  const glass = addMesh(win, cachedBox(3.14, 1.74, 0.03, 0.01), hM.glass, 0, 0, 0.02);
+  glass.castShadow = false;
+  // 四边实木窗框 + 十字窗棂：会挡住窗光，在地板上投出窗格阴影
+  for (const y of [-0.96, 0.96]) addMesh(win, cachedBox(3.5, 0.2, 0.16, 0.03), hM.trim, 0, y, 0.03);
+  for (const x of [-1.66, 1.66]) addMesh(win, cachedBox(0.2, 2.1, 0.16, 0.03), hM.trim, x, 0, 0.03);
+  addMesh(win, cachedBox(0.12, 1.8, 0.18, 0.02), hM.trim, 0, 0, 0.09);
+  addMesh(win, cachedBox(3.2, 0.12, 0.18, 0.02), hM.trim, 0, 0, 0.09);
+  addMesh(win, cachedBox(3.8, 0.12, 0.44, 0.03), hM.wood, 0, -1.08, 0.14);
   for (const s of [-1, 1]) {
-    addMesh(win, cachedBox(0.55, 1.9, 0.1, 0.04), m.pink, s * 1.72, 0.02, 0.14);
+    addMesh(win, cachedBox(0.52, 1.94, 0.11, 0.03), hM.sofaFabric, s * 1.72, 0.02, 0.14);
   }
-  addMesh(win, cachedSphere(0.3, 12), m.cloud, -0.72, 0.34, 0.14).scale.set(1.4, 0.7, 0.5);
-  addMesh(win, cachedSphere(0.24, 12), m.cloud, 0.75, -0.2, 0.14).scale.set(1.3, 0.65, 0.5);
 
-  const art = new THREE.Group();
-  art.position.set(1.8, 2.8, -6.17);
-  homeGroup.add(art);
-  addMesh(art, cachedBox(1.5, 1.15, 0.08, 0.04), m.woodDark, 0, 0, 0);
-  addMesh(art, new THREE.PlaneGeometry(1.32, 0.98), new THREE.MeshBasicMaterial({ map: paintingTexture() }), 0, 0, 0.05);
+  // 照片墙：后墙窗与门之间一只 16:9 大相框，左墙六框散点式分布（照片区均为 16:9 或 9:16），点击可上传照片展示
+  const photoFrames = createPhotoFrames(homeGroup, hM);
 
   const door = new THREE.Group();
   door.position.set(4.4, 1.35, -6.18);
   homeGroup.add(door);
-  addMesh(door, cachedBox(2.0, 2.7, 0.16, 0.08), m.woodDark, 0, 0, 0);
-  addMesh(door, cachedBox(1.7, 2.45, 0.18, 0.06), m.wood, 0, 0, 0.03);
-  addMesh(door, cachedSphere(0.09, 10), m.gold, 0.6, -0.05, 0.16);
-
-  const rug = addMesh(homeGroup, new THREE.CylinderGeometry(2.35, 2.35, 0.05, 36),
-    new THREE.MeshToonMaterial({ map: rugTexture(), gradientMap: m.floor.gradientMap }), -0.5, 0.032, 0.6);
-  rug.receiveShadow = true;
-
-  const sofa = new THREE.Group();
-  sofa.position.set(-3.5, 0, -3.5);
-  sofa.rotation.y = 0.35;
-  homeGroup.add(sofa);
-  addMesh(sofa, cachedBox(3.0, 0.55, 1.25, 0.18), m.mint, 0, 0.45, 0);
-  addMesh(sofa, cachedBox(3.0, 1.0, 0.32, 0.14), m.mint, 0, 0.9, -0.5);
-  addMesh(sofa, cachedBox(0.32, 0.75, 1.25, 0.12), m.mint, -1.35, 0.7, 0);
-  addMesh(sofa, cachedBox(0.32, 0.75, 1.25, 0.12), m.mint, 1.35, 0.7, 0);
-  addMesh(sofa, cachedBox(0.85, 0.42, 0.25, 0.1), m.pink, -0.65, 0.85, -0.22).rotation.x = -0.2;
-  addMesh(sofa, cachedBox(0.75, 0.38, 0.25, 0.1), m.gold, 0.75, 0.84, -0.22).rotation.x = -0.2;
-  for (const x of [-1.2, 1.2]) for (const z of [-0.42, 0.42]) addMesh(sofa, cachedCylinder(0.08, 0.08, 0.2, 8), m.woodDark, x, 0.1, z);
+  addMesh(door, cachedBox(2.08, 2.76, 0.18, 0.03), hM.trim, 0, 0, 0);
+  addMesh(door, cachedBox(1.72, 2.46, 0.1, 0.02), hM.wood, 0, 0, 0.07);
+  for (const y of [0.62, -0.62]) addMesh(door, cachedBox(1.36, 0.9, 0.02, 0.01), hM.woodDark, 0, y, 0.125);
+  addMesh(door, cachedSphere(0.075, 12), hM.gold, 0.62, -0.05, 0.16);
 
   const bed = new THREE.Group();
   bed.position.set(-3.7, 0, 2.7);
   bed.rotation.y = -0.3;
   homeGroup.add(bed);
-  addMesh(bed, new THREE.SphereGeometry(1.0, 22, 14, 0, Math.PI * 2, 0, Math.PI / 2), m.coral, 0, 0.02, 0);
-  addMesh(bed, new THREE.CylinderGeometry(1.02, 1.02, 0.12, 24), m.woodDark, 0, 0.06, 0);
-  addMesh(bed, new THREE.CylinderGeometry(0.78, 0.78, 0.14, 20), m.cream, 0, 0.14, 0.08);
-  addMesh(bed, new THREE.CylinderGeometry(0.32, 0.32, 0.16, 16), m.pink, 0, 0.2, 0.22);
+  bed.add(createContactShadow(1.4, 0.007, 0.5));
+  // 环形围边宠物窝 + 凹陷软垫（避免半球造型）
+  addMesh(bed, new THREE.CylinderGeometry(1.02, 1.02, 0.1, 32), hM.woodDark, 0, 0.05, 0);
+  const bolster = addMesh(bed, new THREE.TorusGeometry(0.82, 0.18, 14, 32), hM.bedFabric, 0, 0.24, 0);
+  bolster.rotation.x = Math.PI / 2;
+  addMesh(bed, new THREE.CylinderGeometry(0.8, 0.8, 0.16, 28), hM.cream, 0, 0.19, 0);
+  const pillow = addMesh(bed, cachedBox(0.58, 0.16, 0.42, 0.08), hM.pink, 0, 0.26, 0.34);
+  pillow.rotation.x = -0.12;
 
   const bowlGroup = new THREE.Group();
   bowlGroup.position.set(2.7, 0, 1.9);
   homeGroup.add(bowlGroup);
-  addMesh(bowlGroup, new THREE.CylinderGeometry(0.44, 0.34, 0.2, 20), m.blue, 0, 0.1, 0);
-  addMesh(bowlGroup, new THREE.CylinderGeometry(0.36, 0.36, 0.02, 20), m.cream, 0, 0.2, 0);
-  addMesh(bowlGroup, new THREE.CylinderGeometry(0.32, 0.32, 0.02, 20), m.water, 0, 0.21, 0.95);
-
-  const shelf = new THREE.Group();
-  shelf.position.set(-5.6, 0, -1.0);
-  homeGroup.add(shelf);
-  for (const y of [0.5, 1.2, 1.9]) addMesh(shelf, cachedBox(0.65, 0.08, 2.2, 0.03), m.wood, 0, y, 0);
-  for (const z of [-0.95, 0.95]) addMesh(shelf, cachedBox(0.1, 2.0, 0.1, 0.03), m.woodDark, 0, 1.0, z);
-  addMesh(shelf, cachedBox(0.4, 0.45, 0.2, 0.04), m.coral, 0, 0.78, -0.5);
-  addMesh(shelf, cachedBox(0.4, 0.45, 0.2, 0.04), m.lavender, 0, 0.78, 0.2);
-  addMesh(shelf, cachedSphere(0.18, 12), m.mint, 0, 1.42, -0.3);
-  addMesh(shelf, cachedSphere(0.15, 12), m.gold, 0, 1.4, 0.4);
+  bowlGroup.add(createContactShadow(0.58, 0.007, 0.46));
+  const waterShadow = createContactShadow(0.52, 0.007, 0.42);
+  waterShadow.position.set(0, 0.007, 0.95);
+  bowlGroup.add(waterShadow);
+  const foodBowl = addMesh(bowlGroup, new THREE.CylinderGeometry(0.44, 0.34, 0.2, 28), hM.ceramic, 0, 0.1, 0);
+  foodBowl.castShadow = true;
+  addMesh(bowlGroup, new THREE.CylinderGeometry(0.36, 0.36, 0.02, 28), hM.woodDark, 0, 0.2, 0);
+  addMesh(bowlGroup, new THREE.CylinderGeometry(0.34, 0.27, 0.16, 24), hM.steel, 0, 0.08, 0.95);
+  addMesh(bowlGroup, new THREE.CylinderGeometry(0.31, 0.31, 0.015, 24), hM.water, 0, 0.15, 0.95);
 
   const lamp = new THREE.Group();
-  lamp.position.set(0, 0, 0.4);
+  lamp.position.set(...ROOM_LAMP_POS);
   homeGroup.add(lamp);
-  addMesh(lamp, cachedCylinder(0.025, 0.025, 1.2, 8), m.woodDark, 0, 4.1, 0);
-  addMesh(lamp, new THREE.ConeGeometry(0.55, 0.45, 16, 1, true), m.gold, 0, 3.4, 0);
-  addMesh(lamp, new THREE.SphereGeometry(0.14, 10, 8), m.cream, 0, 3.2, 0);
+  lamp.add(createContactShadow(0.46, 0.007, 0.46));
+  addMesh(lamp, cachedCylinder(0.24, 0.26, 0.05, 20), hM.steel, 0, 0.03, 0);
+  addMesh(lamp, cachedCylinder(0.022, 0.022, 3.3, 10), hM.steel, 0, 1.7, 0);
+  const shade = addMesh(lamp, new THREE.ConeGeometry(0.52, 0.44, 24, 1, true), hM.lampshade, 0, 3.4, 0);
+  shade.castShadow = false;
+  const roomLights = addRoomLights(homeGroup, hM);
 
-  const yard = addMesh(homeGroup, cachedBox(3.2, 0.1, 2.0, 0.05), m.stone, 4.4, 0.02, -7.7);
+  const yard = addMesh(homeGroup, cachedBox(3.2, 0.1, 2.0, 0.05), hM.stone, 4.4, 0.02, -7.7);
   yard.receiveShadow = true;
   tagPick(floor, { type: 'ground', area: 'home' });
 
@@ -235,10 +204,10 @@ export function buildWorld(scene) {
   scene.add(kibble);
   for (let i = 0; i < 9; i++) {
     const a = i * 2.4;
-    addMesh(kibble, cachedSphere(0.055, 8), m.woodDark, Math.cos(a) * 0.16, 0.24, Math.sin(a) * 0.16);
+    addMesh(kibble, cachedSphere(0.055, 8), hM.woodDark, Math.cos(a) * 0.16, 0.24, Math.sin(a) * 0.16);
   }
 
-  const ball = addMesh(scene, cachedSphere(0.18, 14), m.coral, 2, 0.18, 2);
+  const ball = addMesh(scene, cachedSphere(0.18, 14), hM.coral, 2, 0.18, 2);
   ball.visible = false;
 
   const ground = addMesh(parkGroup, new THREE.CylinderGeometry(22, 22, 0.5, 48), m.grass, 0, -0.25, 0);
@@ -333,7 +302,9 @@ export function buildWorld(scene) {
   scene.add(owner);
 
   return {
-    m, homeGroup, parkGroup, homeGround: floor, parkGround: ground,
+    m, homeM: hM, homeGroup, parkGroup, homeGround: floor, parkGround: ground,
+    setHomeNight: roomLights.setNight, homeLights: roomLights,
+    photoFrames,
     facilities, owner, ownerParts: { legL, legR, armL, armR, handAnchor },
     placeablesRoot, kibble, ball, splashes, hoopRing,
     animate(t, activeAction) {
